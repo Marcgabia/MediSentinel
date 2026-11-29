@@ -24,9 +24,7 @@ export const notifyUsers = async (userIds, data, { transaction } = {}) => {
     message: String(data.message).slice(0, 1000),
     link: data.link || null,
     relatedAuditLogId: data.relatedAuditLogId || null,
-    relatedAlertId: data.relatedAlertId || null,
-    relatedCaseId: data.relatedCaseId || null,
-    relatedFindingId: data.relatedFindingId || null
+    relatedAlertId: data.relatedAlertId || null
   })), { transaction });
 };
 

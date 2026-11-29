@@ -32,7 +32,6 @@ export const auditDetail = async (req, res) => {
   return res.render('audit/detail', {
     title: 'Audit Record',
     ...detail,
-    canInvestigate: hasPermission(req.user, 'investigations.manage'),
     canViewTransactions: hasPermission(req.user, 'transactions.view')
   });
 };

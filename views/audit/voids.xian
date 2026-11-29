@@ -1,7 +1,7 @@
 {{> head}}
 <div class="page-head">
   <div>
-    <h1 class="page-title">Transaction Void Investigation</h1>
+    <h1 class="page-title">Voided Transactions</h1>
     <p class="page-sub">{{number total}} transaction(s) with void activity · {{dateOnly from}} – {{dateOnly to}} · read-only</p>
   </div>
 </div>

@@ -6,3 +6,5 @@ node_modules/
 *.jsonl.rejected
 coverage/
 .demo-credentials.json
+*.env.prod
+medisentinel-prod.env

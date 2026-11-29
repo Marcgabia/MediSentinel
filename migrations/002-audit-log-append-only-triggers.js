@@ -1,7 +1,7 @@
 // Database-level append-only protection for audit_logs.
 // Any UPDATE or DELETE on audit_logs is rejected by MySQL, independently of the application.
 // (Someone with DDL privileges could drop these triggers — the HMAC hash chain exists to
-// make such tampering detectable during QA verification.)
+// make such tampering detectable by the Audit Integrity Verification report.)
 
 export const up = async ({ sequelize }) => {
   await sequelize.query('DROP TRIGGER IF EXISTS trg_audit_logs_no_update');

@@ -1,13 +1,12 @@
 import bcrypt from 'bcrypt';
 import { Op } from 'sequelize';
 import { User, Role } from '../models/index.js';
-import { recordInternalEvent } from '../services/auditService.js';
+import { recordInternalEvent, clientIp } from '../services/auditService.js';
 import { getSetting, getSettingsMap } from '../services/settingsService.js';
 import { registerUser } from '../services/userService.js';
 import { notifyPermission } from '../services/notificationService.js';
 import { sessionIdentity } from '../middleware/auth.js';
 import { createRateLimiter } from '../utils/rateLimiter.js';
-import { clientIp } from '../middleware/apiAuthentication.js';
 
 const loginLimiter = createRateLimiter({ windowMs: 15 * 60000, max: Number(process.env.LOGIN_RATE_LIMIT || 30) });
 // Constant-time-ish rejection for unknown accounts (prevents username enumeration by timing).

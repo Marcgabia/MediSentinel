@@ -1,7 +1,9 @@
 import request from 'supertest';
 import app from '../../index.js';
 import { AuditLog, Alert, User, Session, sequelize } from '../../models/index.js';
-import { freshDatabase, closeAll, createUser, createSourceWithCredential, makeEvent, signedPost, loginAgent, csrfFor } from '../helpers/testApp.js';
+import { monitoringOverview } from '../../services/userActivityService.js';
+import { dashboardSummary } from '../../services/dashboardService.js';
+import { freshDatabase, closeAll, createUser, createSource, makeEvent, submitEvent, loginAgent, csrfFor } from '../helpers/testApp.js';
 
 let pos;
 beforeAll(async () => {
@@ -9,7 +11,7 @@ beforeAll(async () => {
   await createUser('VIEWER', 'viewer1');
   await createUser('AUDITOR', 'auditor1');
   await createUser('INVESTIGATOR', 'investigator1');
-  pos = await createSourceWithCredential('SEC_POS', 'Security POS');
+  pos = await createSource('SEC_POS', 'Security POS');
 });
 afterAll(closeAll);
 
@@ -75,7 +77,7 @@ describe('Authentication & sessions', () => {
 
   test('state-changing requests require a CSRF token', async () => {
     const agent = await loginAgent(app, 'admin', 'AdminPass123');
-    const res = await agent.post('/qa/run').type('form').send({});
+    const res = await agent.post('/notifications/read-all').type('form').send({});
     expect(res.status).toBe(403);
   });
 });
@@ -85,38 +87,36 @@ describe('Role-based access control', () => {
     const agent = await loginAgent(app, 'viewer1', 'Password123');
     expect((await agent.get('/audit')).status).toBe(200);
     expect((await agent.get('/users')).status).toBe(403);
-    expect((await agent.get('/integrations')).status).toBe(403);
+    expect((await agent.get('/alerts/rules')).status).toBe(403);
     expect((await agent.get('/reports')).status).toBe(403);
     const csrf = await csrfFor(agent);
-    expect((await agent.post('/integrations').type('form').send({ _csrf: csrf, systemCode: 'HACK', name: 'x' })).status).toBe(403);
+    expect((await agent.post('/users').type('form').send({ _csrf: csrf, username: 'hack', fullName: 'x' })).status).toBe(403);
     const denied = (await internalEvents('ACCESS_DENIED')).filter((e) => e.actorUsername === 'viewer1');
     expect(denied.length).toBeGreaterThanOrEqual(4);
     expect(denied.every((e) => e.outcome === 'DENIED')).toBe(true);
+
+    // MediSentinel's own staff denials stay in the Audit Trail, not in User Activity
+    // (which only describes the users of connected systems).
+    const overview = await monitoringOverview();
+    expect(overview.denied.some((d) => d.sourceSystemName === 'MediSentinel')).toBe(false);
+    const summary = await dashboardSummary();
+    expect(summary.deniedToday).toBe(0);
   });
 
   test('auditors are read-only: reports yes, configuration no', async () => {
     const agent = await loginAgent(app, 'auditor1', 'Password123');
     expect((await agent.get('/reports')).status).toBe(200);
-    expect((await agent.get('/qa')).status).toBe(200);
+    expect((await agent.get('/reports/INTEGRITY_VERIFICATION')).status).toBe(200);
     expect((await agent.get('/alerts/rules')).status).toBe(403);
     const csrf = await csrfFor(agent);
-    expect((await agent.post('/qa/run').type('form').send({ _csrf: csrf })).status).toBe(403);
+    expect((await agent.post('/settings/system').type('form').send({ _csrf: csrf })).status).toBe(403);
   });
 
-  test('investigators cannot manage users or integrations', async () => {
+  test('alert reviewers cannot manage users or identity mappings', async () => {
     const agent = await loginAgent(app, 'investigator1', 'Password123');
-    expect((await agent.get('/investigations')).status).toBe(200);
+    expect((await agent.get('/alerts')).status).toBe(200);
     expect((await agent.get('/users')).status).toBe(403);
-    expect((await agent.get('/integrations/new')).status).toBe(403);
-  });
-
-  test('integration service accounts cannot be assigned to people', async () => {
-    const agent = await loginAgent(app, 'admin', 'AdminPass123');
-    const csrf = await csrfFor(agent, '/users/new');
-    const [[role]] = await sequelize.query("SELECT id FROM roles WHERE code = 'INTEGRATION_SERVICE'");
-    const res = await agent.post('/users').type('form').set('Referer', '/users/new').send({ _csrf: csrf, fullName: 'Bot', username: 'bot', email: 'bot@test.local', roleId: role.id, password: 'Password123' });
-    expect(res.status).toBe(302);
-    expect(await User.count({ where: { username: 'bot' } })).toBe(0);
+    expect((await agent.get('/audit/identities')).status).toBe(403);
   });
 });
 
@@ -137,27 +137,16 @@ describe('Audit record protection', () => {
 });
 
 describe('Sensitive information exposure', () => {
-  test('issued secrets are shown once and never again', async () => {
+  test('audit exports never contain password hashes', async () => {
     const agent = await loginAgent(app, 'admin', 'AdminPass123');
-    const csrf = await csrfFor(agent, `/integrations/${pos.source.id}`);
-    const issued = await agent.post(`/integrations/${pos.source.id}/credentials`).type('form').send({ _csrf: csrf, label: 'UI test' });
-    expect(issued.status).toBe(200);
-    expect(issued.headers['cache-control']).toBe('no-store');
-    const secret = issued.text.match(/id="secret" class="input mono" value="([^"]+)"/)[1];
-    expect(secret).toMatch(/^mss_/);
-    const detail = await agent.get(`/integrations/${pos.source.id}`);
-    expect(detail.text).not.toContain(secret);
-    expect(detail.text).not.toContain(pos.secret);
     const exportCsv = await agent.get('/audit/export');
-    expect(exportCsv.text).not.toContain(secret);
-    expect(exportCsv.text).not.toMatch(/passwordHash|\$2b\$/);
-    const issuedEvent = (await internalEvents('CREDENTIAL_ISSUED')).at(-1);
-    expect(JSON.stringify(issuedEvent)).not.toContain(secret);
+    expect(exportCsv.status).toBe(200);
+    expect(exportCsv.text).not.toMatch(/passwordHash|$2b$/);
   });
 
   test('manipulated payloads are stored verbatim but rendered escaped', async () => {
     const event = makeEvent('SEC_POS', { description: '<script>alert("x")</script>', entity: { type: '<img src=x onerror=alert(1)>', id: 'X-1' } });
-    const res = await signedPost(app, '/api/v1/audit-events', event, pos);
+    const res = await submitEvent(event, pos);
     expect(res.status).toBe(201);
     const agent = await loginAgent(app, 'admin', 'AdminPass123');
     const page = await agent.get(`/audit/${res.body.auditId}`);

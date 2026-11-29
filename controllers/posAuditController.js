@@ -38,22 +38,21 @@ export const transactionTimeline = async (req, res) => {
   return res.render('audit/timeline', {
     title: `Transaction ${ref}`,
     ...timeline,
-    sourceSystemId,
-    canInvestigate: hasPermission(req.user, 'investigations.manage')
+    sourceSystemId
   });
 };
 
 // ---------------------------------------------------------------------------
-// Transaction Void Investigation
+// Voided transactions review
 // ---------------------------------------------------------------------------
 export const voidsIndex = async (req, res) => {
   const filters = pick(req.query, ['from', 'to', 'sourceSystemId', 'branchId', 'requester', 'indicator', 'ref', 'flagged']);
   const [result, options] = await Promise.all([listVoidInvestigations(filters), posFilterOptions()]);
   const { page, limit, offset } = parsePagination(req.query, { defaultLimit: 25 });
   const rows = result.rows.slice(offset, offset + limit);
-  await auditView(req, { type: 'VoidInvestigation', id: 'list' }, `Reviewed void investigation list (${result.rows.length} transaction(s))`, { filters });
+  await auditView(req, { type: 'VoidInvestigation', id: 'list' }, `Reviewed voided transactions list (${result.rows.length} transaction(s))`, { filters });
   return res.render('audit/voids', {
-    title: 'Void Investigation',
+    title: 'Voided Transactions',
     ...result,
     rows,
     total: result.rows.length,
@@ -95,7 +94,7 @@ export const crossSystemIndex = async (req, res) => {
     hasFilters: Object.keys(filters).length > 0,
     options,
     personKeys,
-    canManageIdentities: hasPermission(req.user, 'integrations.manage'),
+    canManageIdentities: hasPermission(req.user, 'users.manage'),
     pagination: buildPagination({ page, limit, total: result.count, query: filters, basePath: '/audit/cross-system' })
   });
 };

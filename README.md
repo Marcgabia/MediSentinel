@@ -2,9 +2,9 @@
 
 **A Centralized Audit Trail Management System for Integrated Pharmacy Operations**
 
-MediSentinel collects, preserves and verifies significant activity from independent pharmacy systems, such as the PharmaCore POS and the Pharmacy Inventory Management System. Those systems submit structured audit events through a signed REST API. MediSentinel stores them in a tamper-evident, append-only trail and makes them searchable. It also detects suspicious patterns, supports investigations, verifies data quality and produces reports.
+MediSentinel preserves and verifies significant activity from the pharmacy systems it is connected to (POS, Inventory and Kiosk), together with its own governance events. It stores them in a tamper-evident, append-only trail and makes them searchable. It also shows who did what in each connected system, detects suspicious patterns and produces reports.
 
-MediSentinel **does not perform** POS, inventory or other business operations. It only audits them.
+MediSentinel **does not perform** POS, inventory, kiosk or other business operations. It only audits them.
 
 Built with Node.js, Express, the XianFire framework (`.xian` Handlebars views), Sequelize, MySQL 8, Tailwind CSS, Chart.js and Jest.
 
@@ -24,7 +24,7 @@ npm start          # http://localhost:3000
 
 Sign in with `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD` from `.env`, then change the password under **Settings → My password**.
 
-> MediSentinel refuses to start if `AUDIT_SIGNING_KEY` or `CREDENTIAL_ENCRYPTION_KEY` is missing. **Back these keys up**: losing the signing key makes existing records unverifiable, and losing the encryption key invalidates every integration credential.
+> MediSentinel refuses to start if `AUDIT_SIGNING_KEY` is missing. **Back this key up**: losing it makes existing records unverifiable.
 
 ### Accounts and appearance
 
@@ -34,7 +34,15 @@ Sign in with `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD` from `.env`, th
 
 ### What you will see on first start
 
-The database contains only reference data: roles, event types, alert rules, settings, and the two expected integrations (PharmaCore POS and the Inventory system). Both integrations appear as **Never connected** until they actually send authenticated traffic. No statistics or events are invented, so dashboards stay empty until real events arrive.
+The database contains only reference data: roles, event types, alert rules and settings. No statistics or events are invented, so dashboards only show MediSentinel's own events (sign-ins, settings changes, report exports) until you load the sample data.
+
+### Systems to audit
+
+```bash
+npm run systems:register
+```
+
+Registers **PharmaCore POS**, **Pharmacy Inventory Management System** and **Pharmacy Kiosk** as *pending*. Nothing is connected yet; a system becomes *active* by itself when its first audit event arrives. Kiosk audit event types still have to be defined before the kiosk can send events.
 
 ### Sample data
 
@@ -42,25 +50,15 @@ The database contains only reference data: roles, event types, alert rules, sett
 npm run seed:demo
 ```
 
-Adds two test systems, **Demo POS** and **Demo Inventory**, with 14 days of activity, alerts, investigations, a QA run and three staff accounts (password `Demo@12345`):
+Adds two test systems, **Demo POS** and **Demo Inventory**, with 14 days of activity, reviewed alerts and three staff accounts (password `Demo@12345`):
 
 | Account | Role |
 |---|---|
 | `rhea.auditor@medisentinel.local` | Auditor |
-| `marco.investigator@medisentinel.local` | Investigator |
+| `marco.investigator@medisentinel.local` | Alert Reviewer |
 | `liza.viewer@medisentinel.local` | Read-Only Viewer |
 
-Existing accounts are not changed. With `DEMO_TRAFFIC=true` in `.env`, the server keeps both demo systems live by sending signed heartbeats and events to its own API every minute. Without it, they show as *Disconnected* after 30 minutes, which is correct behaviour.
-
-### Generating real test traffic
-
-```bash
-npm run dev-credential          # registers a TEST source "DEV_SIMULATOR" and prints its credential
-# copy the printed MEDISENTINEL_* lines into your shell, then:
-npm run simulate -- --scenario all --profile pos
-```
-
-The simulator sends real signed HTTP requests: normal sales, complete POS flows (`pos-flows`: customers, settings, branches, products, sales, authorized and unauthorized voids, reports, price checks), failed logins, voids, deletions, role changes, invalid payloads, duplicates, a batch, bad signatures and heartbeats. Every request goes through the full pipeline, so alerts, QA findings and notifications appear exactly as they would in production.
+Existing accounts are not changed.
 
 ---
 
@@ -71,10 +69,9 @@ The simulator sends real signed HTTP requests: normal sales, complete POS flows 
 | `npm start` / `npm run dev` | Run the server (`dev` uses nodemon) |
 | `npm run setup` | Generate `.env` with secure keys |
 | `npm run migrate` | Apply pending migrations and seed reference data (safe to repeat) |
-| `npm run seed:demo` | Add the sample dataset (once) |
+| `npm run systems:register` | Register the systems to audit (PharmaCore POS, Pharmacy Inventory, Pharmacy Kiosk) as *pending*; safe to repeat |
+| `npm run seed:demo` | Add the sample dataset (once). Adds separate Demo POS / Demo Inventory test systems |
 | `npm run build:css` / `watch:css` | Rebuild Tailwind CSS (`public/css/app.css`) |
-| `npm run dev-credential` | Issue a credential for a TEST source (development only) |
-| `npm run simulate` | Send signed test events (`--scenario`, `--profile pos\|inventory`, `--count`). `--scenario pos-flows` sends a full pharmacy flow |
 | `npm test` / `npm run test:unit` | Jest suites (integration tests use `medisentinel_test`) |
 | `npm run route:list` | XianFire: list all routes |
 | `npm run create:model` / `create:controller` | XianFire generators |
@@ -83,44 +80,28 @@ The simulator sends real signed HTTP requests: normal sales, complete POS flows 
 
 | Sidebar | What it does |
 |---|---|
-| Dashboard | Live counts (events, today, connected systems, active users, failures, open alerts, pending investigations, latest QA result) and eight charts. The **Pharmacy operations** tab shows POS event, completed and voided transaction, configuration, customer, administrative, failed-event and pending-finding figures, with six charts filterable by system, branch, user, action and date |
-| Audit Trail | Search and filter across all sources (including branch and *hide routine access*); record detail with the before/after diff, traceability (branch, reason, authorization, references), integrity verification, correlated events and delivery record; CSV export. Tabs: **Transaction timeline**, **Void investigation**, **Configuration changes** (before/after per setting) and **Cross-system** activity with verified identity mappings |
-| User Activity | Per-system user list, failed logins, restricted access, role changes, repeated sensitive actions; per-user profile |
-| System Integrations | Register systems, issue and revoke credentials (secret shown once), event registry, connection tests, monitoring of measured health, integration logs |
+| Dashboard | Live counts (events, today, systems active in the last 24 hours, active users, failures, open alerts, access denied today, last event received from a connected system) and eight charts. The **Pharmacy operations** tab shows POS event, completed and voided transaction, configuration, customer, administrative, failed-event and high/critical-severity figures, with six charts filterable by system, branch, user, action and date |
+| Audit Trail | Search and filter across all sources (including branch and *hide routine access*); record detail with the before/after diff, traceability (branch, reason, authorization, references), integrity verification, correlated events; CSV export. Tabs: **Transaction timeline**, **Voided transactions**, **Configuration changes** (before/after per setting) and **Cross-system** activity with verified identity mappings |
+| User Activity | One card per connected system (users and events in the last 24 hours, failed logins and denied actions in 7 days, whether it is still reporting), a per-system user list, and patterns that need attention (failed logins, access denied, role changes, repeated sensitive actions). Each user profile shows the identity as reported by that system, roles over time, the activity trail, sign-ins and alerts |
 | Suspicious Activities | Rule-based alerts: acknowledge, assign, notes, resolve or dismiss, full history; configurable rules |
-| Investigations | Cases linked to original audit records, assignment, status workflow, notes, findings; every change audited |
-| Audit Reports | 13 reports with filters, print layout and CSV export (generation and exports are audited) |
-| Quality Assurance / QA Findings | Verification runs (integrity, validation, coverage, integration quality, plus POS event validation, transaction audit consistency, configuration audit verification and cross-system consistency), history, coverage matrix, findings workflow |
-| Notifications | Critical alerts, suspicious activity, integration and validation failures, integrity failures, QA findings, assignments |
+| Audit Reports | 10 reports with filters, print layout and CSV export (generation and exports are audited). The **Audit Integrity Verification** report checks the whole trail live: signatures, hash chain, duplicate event IDs and append-only triggers |
+| Notifications | Critical alerts, suspicious activity, integrity failures, assignments |
 | User Management | Internal accounts and role permissions (separate from external system users) |
 | Settings | System settings, audit event types, key status, password change |
-
-## Documentation
-
-- [docs/API_INTEGRATION.md](docs/API_INTEGRATION.md) — for teams connecting a system: signing, event format, action codes, responses, retries, heartbeats
-- [docs/TECHNICAL.md](docs/TECHNICAL.md) — architecture, database, integrity mechanism, detection rules, QA, security controls, roles, configuration, tests
-- [clients/medisentinel-client.js](clients/medisentinel-client.js) — drop-in Node.js client with signing, retries and a durable outbox
 
 ## Project layout
 
 ```
 config/        database connection (env-driven)
 controllers/   request handlers
-middleware/    auth, permissions, API signing, CSRF/security headers, sessions, errors
+middleware/    auth, permissions, CSRF/security headers, sessions, errors
 migrations/    versioned schema changes
 models/        Sequelize models + associations
-routes/        index (composition), apiRoutes (/api/v1), auditRoutes (dashboard)
-services/      business logic (ingestion, integrity, alerts, investigations, QA, reports, …)
+routes/        index (composition), auditRoutes (dashboard)
+services/      business logic (ingestion, integrity, alerts, user activity, reports, …)
 utils/         pure helpers (validator, normalizer, integrity, rule engine, diff, csv, …)
 views/         .xian templates
 public/        css, js, favicon
-scripts/       setup, simulator, dev credential
-clients/       reference client SDK
+scripts/       setup, sample data
 __tests__/     unit + integration tests
 ```
-
-## Integration status
-
-MediSentinel's ingestion API, authentication, validation and monitoring are implemented and covered by automated tests that use a test source system. **PharmaCore POS and the Inventory Management System are registered but not yet connected.** Their teams must add a client (see the integration guide), configure the credentials an administrator issues, and confirm on **Quality Assurance → Event coverage** that their expected events show as *Verified*.
-
-The POS Audit Event Registry (customers, store settings, branches, products, transactions, void authorization, reports and price checks) is implemented on the MediSentinel side. It is tested only with test source systems and the simulator: **no PharmaCore POS code has been changed and no live POS events have been received.** The event contract for the POS team is in [docs/API_INTEGRATION.md §4](docs/API_INTEGRATION.md).

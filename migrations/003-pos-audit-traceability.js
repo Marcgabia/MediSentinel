@@ -5,11 +5,24 @@
 //    object. They are computed by MySQL (never written by the application), so they cannot
 //    diverge from the integrity-protected data and do not take part in the HMAC chain.
 //    Adding VIRTUAL columns is DDL — the append-only UPDATE/DELETE triggers are untouched.
-// 3. New QA categories in the qa_* ENUM columns.
+// 3. (Formerly: new QA categories in the qa_* ENUM columns. Quality Assurance was removed in
+//    migration 006, so the step only runs on databases that still have those tables.)
 // 4. identity_mappings table.
 // 5. Grants the new transactions.view permission to the built-in Auditor and Investigator roles.
-import { QA_CATEGORIES } from '../utils/auditConstants.js';
 import { IdentityMapping } from '../models/index.js';
+
+const LEGACY_QA_CATEGORIES = [
+  'EVENT_VALIDATION', 'AUDIT_INTEGRITY', 'EVENT_COVERAGE', 'INTEGRATION_QUALITY',
+  'POS_EVENT_VALIDATION', 'TRANSACTION_CONSISTENCY', 'CONFIGURATION_AUDIT', 'CROSS_SYSTEM_CONSISTENCY'
+];
+
+const tableExists = async (sequelize, table) => {
+  const [rows] = await sequelize.query(
+    'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+    { replacements: [table] }
+  );
+  return Number(rows[0].n) > 0;
+};
 
 const GENERATED = [
   { name: 'branchId', type: 'VARCHAR(64)', path: '$.trace.branchId', len: 64, index: 'ix_audit_branch', indexCols: '(branchId, occurredAt)' },
@@ -48,9 +61,10 @@ export const up = async ({ sequelize }) => {
     }
   }
 
-  const enumList = QA_CATEGORIES.map((c) => `'${c}'`).join(',');
-  await sequelize.query(`ALTER TABLE qa_findings MODIFY category ENUM(${enumList}) NOT NULL`);
-  await sequelize.query(`ALTER TABLE qa_verification_results MODIFY category ENUM(${enumList}) NOT NULL`);
+  const enumList = LEGACY_QA_CATEGORIES.map((c) => `'${c}'`).join(',');
+  for (const table of ['qa_findings', 'qa_verification_results']) {
+    if (await tableExists(sequelize, table)) await sequelize.query(`ALTER TABLE \`${table}\` MODIFY category ENUM(${enumList}) NOT NULL`);
+  }
 
   await IdentityMapping.sync();
 

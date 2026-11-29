@@ -70,7 +70,7 @@ export const createUser = async (input, actor, req) => {
   return sequelize.transaction(async (transaction) => {
     const role = await Role.findByPk(data.roleId, { transaction });
     if (!role) throw httpError(400, 'Select a valid role.');
-    if (!role.canAccessDashboard) throw httpError(400, `${role.name} is a machine identity. Issue integration credentials from the source system page instead.`);
+    if (!role.canAccessDashboard) throw httpError(400, `${role.name} cannot sign in to the dashboard and cannot be assigned to people.`);
     if (await User.findOne({ where: { [Op.or]: [{ username: data.username }, { email: data.email }] }, transaction })) {
       throw httpError(409, 'Username or email is already in use.');
     }
@@ -206,7 +206,7 @@ export const updateRolePermissions = async (roleId, permissions, actor, req) => 
   const role = await Role.findByPk(roleId, { transaction, lock: transaction.LOCK.UPDATE });
   if (!role) throw httpError(404, 'Role not found.');
   if (role.code === 'SYSTEM_ADMIN') throw httpError(400, 'System Administrator permissions are fixed to prevent lock-out.');
-  if (!role.canAccessDashboard) throw httpError(400, 'Integration Service Accounts have no dashboard permissions.');
+  if (!role.canAccessDashboard) throw httpError(400, 'This role cannot sign in to the dashboard.');
   const next = [...new Set([].concat(permissions || []).filter((p) => PERMISSIONS[p]))].sort();
   const prev = [...(role.permissions || [])].sort();
   if (JSON.stringify(prev) === JSON.stringify(next)) return role;

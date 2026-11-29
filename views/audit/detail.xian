@@ -8,9 +8,7 @@
   <div class="actions no-print">
     {{badge log.outcome}} {{badge log.severity}}
     <button type="button" class="btn-secondary" data-print>Print</button>
-    {{#if (and transactionRef canViewTransactions)}}<a href="/audit/transactions/{{encode transactionRef}}?sourceSystemId={{log.sourceSystemId}}" class="btn-secondary">Transaction timeline</a>{{/if}}
-    {{#if canInvestigate}}<a href="/investigations/new?auditLogId={{log.id}}" class="btn-primary">Investigate</a>{{/if}}
-  </div>
+    {{#if (and transactionRef canViewTransactions)}}<a href="/audit/transactions/{{encode transactionRef}}?sourceSystemId={{log.sourceSystemId}}" class="btn-secondary">Transaction timeline</a>{{/if}}  </div>
 </div>
 
 <div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
@@ -69,11 +67,10 @@
       </div>
     </div>
     <div class="card">
-      <div class="card-header"><h2 class="card-title">Linked</h2></div>
+      <div class="card-header"><h2 class="card-title">Related alerts</h2></div>
       <ul class="divide-y divide-slate-100 text-sm">
         {{#each alerts}}<li class="flex items-center justify-between gap-2 px-5 py-2.5"><a class="link" href="/alerts/{{id}}">{{title}}</a>{{badge status}}</li>{{/each}}
-        {{#each cases}}<li class="flex items-center justify-between gap-2 px-5 py-2.5"><a class="link" href="/investigations/{{id}}">{{caseNumber}}</a>{{badge status}}</li>{{/each}}
-        {{#unless (or alerts.length cases.length)}}<li class="empty py-6">No alerts or investigations</li>{{/unless}}
+        {{#unless alerts.length}}<li class="empty py-6">No alerts raised for this record</li>{{/unless}}
       </ul>
     </div>
   </div>
@@ -109,13 +106,6 @@
   <div class="table-wrap"><table class="table">
     <tbody>{{#each correlated}}<tr><td class="whitespace-nowrap text-slate-500">{{date occurredAt}}</td><td><a class="link" href="/audit/{{id}}">{{action actionType}}</a></td><td class="text-slate-500">{{sourceSystemName}}</td><td class="text-right">{{badge outcome}}</td></tr>{{/each}}</tbody>
   </table></div>
-</div>
-{{/if}}
-
-{{#if log.metadata}}
-<div class="card">
-  <div class="card-header"><h2 class="card-title">Extra data</h2></div>
-  <pre class="card-body overflow-x-auto bg-slate-50/60 mono text-slate-600">{{json log.metadata}}</pre>
 </div>
 {{/if}}
 {{> footer}}

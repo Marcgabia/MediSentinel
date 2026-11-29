@@ -6,9 +6,7 @@
     <p class="page-sub">{{events.length}} audit event(s){{#if correlated.length}} · {{correlated.length}} correlated event(s){{/if}} · read-only</p>
   </div>
   <div class="actions no-print">
-    <button type="button" class="btn-secondary" data-print>Print</button>
-    {{#if (and canInvestigate firstAuditLogId)}}<a href="/investigations/new?auditLogId={{firstAuditLogId}}" class="btn-primary">Open investigation</a>{{/if}}
-  </div>
+    <button type="button" class="btn-secondary" data-print>Print</button>  </div>
 </div>
 {{> audit-tabs}}
 
@@ -121,18 +119,4 @@
   </table></div>
 </div>
 {{/if}}
-
-<div class="card">
-  <div class="card-header"><h2 class="card-title">Investigation notes</h2></div>
-  {{#if cases.length}}
-  <ul class="divide-y divide-slate-100 text-sm">
-    {{#each cases}}
-    <li class="px-5 py-3">
-      <div class="flex items-center justify-between gap-2"><a class="link" href="/investigations/{{id}}">{{caseNumber}} · {{title}}</a>{{badge status}}</div>
-      {{#each notes}}<div class="mt-2 border-l-2 border-slate-200 pl-3 text-xs text-slate-600"><span class="text-slate-400">{{dateTime createdAt}} · {{default author.fullName "System"}} · {{humanize noteType}}</span><div class="whitespace-pre-line">{{content}}</div></div>{{/each}}
-    </li>
-    {{/each}}
-  </ul>
-  {{else}}<div class="empty">No investigation case references these events{{#if canInvestigate}}. Use “Open investigation” to start one; notes are kept on the case.{{/if}}</div>{{/if}}
-</div>
 {{> footer}}

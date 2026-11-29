@@ -16,8 +16,6 @@ export const SourceSystem = sequelize.define('SourceSystem', {
   registeredByUserId: { type: DataTypes.INTEGER },
   lastSuccessfulConnectionAt: { type: DataTypes.DATE },
   lastEventReceivedAt: { type: DataTypes.DATE },
-  lastHeartbeatAt: { type: DataTypes.DATE },
-  lastHeartbeatPayload: { type: DataTypes.JSON },
   lastConnectionTestAt: { type: DataTypes.DATE },
   lastConnectionTestResult: { type: DataTypes.JSON }
 }, { tableName: 'source_systems' });

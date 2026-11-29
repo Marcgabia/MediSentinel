@@ -12,8 +12,6 @@ import { registerHelpers } from './utils/viewHelpers.js';
 import { securityHeaders } from './middleware/requestValidation.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 import { assertIntegrityKeysConfigured } from './utils/integrityHelper.js';
-import { assertCredentialKeyConfigured } from './utils/secretBox.js';
-import { startQaScheduler } from './services/qaVerificationService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -48,9 +46,8 @@ app.use(errorHandler);
 export default app;
 
 export const startServer = async (port = PORT) => {
-  // Fail closed: never accept audit events without integrity and credential keys.
+  // Fail closed: never record audit events without integrity keys.
   assertIntegrityKeysConfigured();
-  assertCredentialKeyConfigured();
 
   if (process.env.AUTO_MIGRATE !== 'false') {
     await runMigrations({ log: () => {} });
@@ -58,16 +55,10 @@ export const startServer = async (port = PORT) => {
   } else {
     await sequelize.authenticate();
   }
-  startQaScheduler();
 
   return new Promise((resolve, reject) => {
     const server = app.listen(port, () => {
       console.log(`🔥 MediSentinel running at http://localhost:${port}`);
-      if (process.env.DEMO_TRAFFIC === 'true') {
-        import('./services/demoTrafficService.js')
-          .then(({ startDemoTraffic }) => startDemoTraffic({ port: server.address().port }))
-          .catch((error) => console.warn('[demo-traffic] not started:', error.message));
-      }
       resolve(server);
     });
     server.on('error', reject);

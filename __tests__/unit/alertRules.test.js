@@ -29,9 +29,8 @@ describe('alert rule evaluation', () => {
     expect(eventMatchesRule(r, event({ severity: 'HIGH' }))).toBe(false);
   });
 
-  test('disabled rules and API rules never match stored events', () => {
+  test('disabled rules never match stored events', () => {
     expect(eventMatchesRule({ ...rule('FAILED_LOGIN_BURST'), isEnabled: false }, event())).toBe(false);
-    expect(eventMatchesRule(rule('API_AUTH_FAILURE'), event())).toBe(false);
   });
 
   test('off-hours detection honours timezone', () => {

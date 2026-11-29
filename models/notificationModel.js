@@ -11,8 +11,6 @@ export const Notification = sequelize.define('Notification', {
   link: { type: DataTypes.STRING(300) },
   relatedAuditLogId: { type: DataTypes.BIGINT },
   relatedAlertId: { type: DataTypes.INTEGER },
-  relatedCaseId: { type: DataTypes.INTEGER },
-  relatedFindingId: { type: DataTypes.INTEGER },
   isRead: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   readAt: { type: DataTypes.DATE }
 }, {

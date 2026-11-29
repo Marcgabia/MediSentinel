@@ -5,7 +5,7 @@ import {
 } from '../models/index.js';
 import {
   ROLE_DEFINITIONS, DEFAULT_EVENT_TYPES, DEFAULT_ALERT_RULES, DEFAULT_SETTINGS,
-  DEFAULT_SOURCE_SYSTEMS, INTERNAL_SOURCE_CODE, PERMISSIONS
+  INTERNAL_SOURCE_CODE, PERMISSIONS
 } from './auditConstants.js';
 import { POS_REGISTRY_TEMPLATE } from './posEventCatalog.js';
 
@@ -31,8 +31,7 @@ export const applyPosRegistryTemplate = async (sourceSystemId, userId = null, tr
 
 /**
  * Idempotent reference data: roles, event types, alert rules, settings, the internal
- * MediSentinel source, the two expected pharmacy integrations (registered as PENDING —
- * never shown as connected until they actually communicate) and the first administrator.
+ * MediSentinel source and the first administrator.
  * No audit events, alerts or statistics are fabricated.
  */
 export const seedReferenceData = async ({ log = console.log } = {}) => {
@@ -74,46 +73,12 @@ export const seedReferenceData = async ({ log = console.log } = {}) => {
     defaults: {
       systemCode: INTERNAL_SOURCE_CODE,
       name: 'MediSentinel',
-      description: 'Governance events produced by MediSentinel itself: sign-ins, configuration changes, investigations, QA runs and report exports.',
+      description: 'Governance events produced by MediSentinel itself: sign-ins, configuration changes, alert reviews and report exports.',
       environment: 'PRODUCTION',
       status: 'ACTIVE',
       isInternal: true
     }
   });
-
-  const [seededFlag, firstSeed] = await SystemSetting.findOrCreate({
-    where: { key: 'setup.defaultSourcesSeeded' },
-    defaults: { key: 'setup.defaultSourcesSeeded', value: true, valueType: 'boolean', category: 'Internal', isInternal: true }
-  });
-  if (firstSeed && seededFlag) {
-    const types = new Map((await AuditEventType.findAll({ raw: true })).map((t) => [t.code, t]));
-    for (const def of DEFAULT_SOURCE_SYSTEMS) {
-      const [source] = await SourceSystem.findOrCreate({
-        where: { systemCode: def.systemCode },
-        defaults: { systemCode: def.systemCode, name: def.name, description: def.description, environment: def.environment, status: 'PENDING' }
-      });
-      for (const [code, module, isRequired = true] of def.expectedEvents) {
-        const type = types.get(code);
-        if (type) {
-          await AuditEventRegistry.findOrCreate({
-            where: { sourceSystemId: source.id, eventTypeId: type.id },
-            defaults: { sourceSystemId: source.id, eventTypeId: type.id, sourceModule: module, isRequired }
-          });
-        }
-      }
-    }
-  }
-
-  // Existing installations: add the POS Audit Event Registry to PharmaCore POS once.
-  // (Runs a single time so that entries an administrator later removes stay removed.)
-  const [, posFirst] = await SystemSetting.findOrCreate({
-    where: { key: 'setup.posCatalogRegistrySeeded' },
-    defaults: { key: 'setup.posCatalogRegistrySeeded', value: true, valueType: 'boolean', category: 'Internal', isInternal: true }
-  });
-  if (posFirst) {
-    const pos = await SourceSystem.findOne({ where: { systemCode: 'PHARMACORE_POS' } });
-    if (pos) await applyPosRegistryTemplate(pos.id, null);
-  }
 
   if ((await User.count()) === 0) {
     const adminRole = await Role.findOne({ where: { code: 'SYSTEM_ADMIN' } });

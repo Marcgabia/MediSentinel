@@ -4,9 +4,8 @@
   <div class="pointer-events-none absolute inset-0 opacity-[0.07]" style="background-image: radial-gradient(#ffffff 1px, transparent 1px); background-size: 22px 22px;"></div>
 
   <div class="relative">
-    <div class="inline-flex rounded-2xl bg-[#ffffff] px-5 py-3 shadow-xl shadow-[#000000]/20 ring-1 ring-[#ffffff]/40">
-      <img src="/img/logo-full.png?v=3" alt="MediFlow" class="h-24 w-auto" />
-    </div>
+    <span class="text-2xl font-bold tracking-tight text-[#f8fafc]">MediSentinel</span>
+    <p class="mt-1 text-xs font-medium uppercase tracking-wider text-[#5eead4]/80">Centralized Audit Trail</p>
   </div>
 
   <div class="relative max-w-md">
@@ -14,7 +13,7 @@
       <span class="h-1.5 w-1.5 rounded-full bg-[#2dd4bf]"></span>Tamper-evident · Append-only
     </span>
     <h2 class="mt-5 text-4xl font-semibold leading-[1.15] tracking-tight text-[#f8fafc]">One trusted audit trail for every pharmacy system.</h2>
-    <p class="mt-4 text-[15px] leading-relaxed text-[#cbd5e1]/80">Collect, verify and investigate activity from POS and inventory systems in one secure place.</p>
+    <p class="mt-4 text-[15px] leading-relaxed text-[#cbd5e1]/80">Collect, verify and review activity from POS, inventory and kiosk systems in one secure place.</p>
     <div class="mt-8 grid grid-cols-3 gap-3">
       <div class="rounded-xl border border-[#ffffff]/10 bg-[#ffffff]/[0.04] p-3.5">
         <svg class="h-5 w-5 text-[#5eead4]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
@@ -25,8 +24,8 @@
         <div class="mt-2 text-xs font-medium text-[#e2e8f0]">Suspicious alerts</div>
       </div>
       <div class="rounded-xl border border-[#ffffff]/10 bg-[#ffffff]/[0.04] p-3.5">
-        <svg class="h-5 w-5 text-[#5eead4]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
-        <div class="mt-2 text-xs font-medium text-[#e2e8f0]">Investigations & QA</div>
+        <svg class="h-5 w-5 text-[#5eead4]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="8.5" y="14" width="7" height="6" rx="1"/><path d="M6.5 10v2h11v-2M12 12v2"/></svg>
+        <div class="mt-2 text-xs font-medium text-[#e2e8f0]">Connected systems</div>
       </div>
     </div>
   </div>

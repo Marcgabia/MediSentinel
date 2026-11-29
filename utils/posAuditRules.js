@@ -25,7 +25,7 @@ const actorOf = (record) => (record.actorUserId || record.actorUsername
   ? { userId: record.actorUserId || null, username: record.actorUsername || null, role: record.actorRole || null } : null);
 
 // ---------------------------------------------------------------------------
-// Record-level POS validation (QA: POS Event Validation)
+// Record-level POS validation
 // ---------------------------------------------------------------------------
 /**
  * @param record   stored audit_logs row (raw)

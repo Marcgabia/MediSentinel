@@ -30,30 +30,15 @@
         {{#if (can "audit.view")}}<a href="/audit" class="nav-item {{active currentPath '/audit'}}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>Audit Trail</a>{{/if}}
         {{#if (can "activity.view")}}<a href="/user-activity" class="nav-item {{active currentPath '/user-activity'}}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 014-4h4a4 4 0 014 4v2M16 3.13a4 4 0 010 7.75M21 21v-2a4 4 0 00-3-3.85"/></svg>User Activity</a>{{/if}}
-        {{#if (can "integrations.view")}}<a href="/integrations" class="nav-item {{active currentPath '/integrations'}}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3v4M16 3v4M6 7h12v4a6 6 0 01-12 0zM12 17v4"/></svg>System Integrations</a>{{/if}}
-      </div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 014-4h4a4 4 0 014 4v2M16 3.13a4 4 0 010 7.75M21 21v-2a4 4 0 00-3-3.85"/></svg>User Activity</a>{{/if}}      </div>
 
-      {{#if (or (can "alerts.view") (can "investigations.view") (can "reports.view"))}}
+      {{#if (or (can "alerts.view") (can "reports.view"))}}
       <div class="space-y-0.5">
         <div class="nav-section">Review</div>
         {{#if (can "alerts.view")}}<a href="/alerts" class="nav-item {{active currentPath '/alerts'}}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01"/></svg>Suspicious Activities</a>{{/if}}
-        {{#if (can "investigations.view")}}<a href="/investigations" class="nav-item {{active currentPath '/investigations'}}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>Investigations</a>{{/if}}
         {{#if (can "reports.view")}}<a href="/reports" class="nav-item {{active currentPath '/reports'}}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>Audit Reports</a>{{/if}}
-      </div>
-      {{/if}}
-
-      {{#if (can "qa.view")}}
-      <div class="space-y-0.5">
-        <div class="nav-section">Quality</div>
-        <a href="/qa" class="nav-item {{active currentPath '/qa'}}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>Quality Assurance</a>
-        <a href="/qa/findings" class="nav-item {{active currentPath '/qa/findings'}}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v12H5.17L4 17.17z"/><path d="M12 8v3M12 14h.01"/></svg>QA Findings</a>
       </div>
       {{/if}}
 

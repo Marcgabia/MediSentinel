@@ -29,7 +29,7 @@
   <a href="/audit/cross-system?activity=CUSTOMER&from={{filters.from}}&to={{filters.to}}" class="stat"><div class="stat-label">Customer management activities</div><div class="stat-value">{{number cards.customerActivities}}</div></a>
   <div class="stat"><div class="stat-label">Administrative activities</div><div class="stat-value">{{number cards.administrativeActivities}}</div></div>
   <div class="stat"><div class="stat-label">Failed POS events</div><div class="stat-value {{#if cards.failedPosEvents}}text-red-600{{/if}}">{{number cards.failedPosEvents}}</div></div>
-  <a href="/qa/findings?status=unresolved" class="stat"><div class="stat-label">Pending audit findings</div><div class="stat-value {{#if cards.pendingFindings}}text-orange-600{{/if}}">{{number cards.pendingFindings}}</div><div class="stat-sub">pharmacy QA checks, all dates</div></a>
+  <div class="stat"><div class="stat-label">High / critical events</div><div class="stat-value {{#if cards.highSeverityEvents}}text-orange-600{{/if}}">{{number cards.highSeverityEvents}}</div><div class="stat-sub">severity reported by the source system</div></div>
 </section>
 
 <section class="grid grid-cols-1 gap-5 xl:grid-cols-3">

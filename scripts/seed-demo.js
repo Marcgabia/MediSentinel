@@ -1,5 +1,5 @@
 // Sample dataset: two DEMO source systems with 14 days of activity, incidents, alerts,
-// investigations, a QA run and staff accounts. Everything flows through the real services
+// alert reviews and staff accounts. Everything flows through the real services
 // (validation → hash chain → alert rules), so all figures are computed, not hard-coded.
 //
 //   npm run seed:demo
@@ -9,15 +9,12 @@ import crypto from 'crypto';
 import { sequelize, SourceSystem, User, Role, AuditEventType, AuditEventRegistry, Alert } from '../models/index.js';
 import { runMigrations } from '../utils/migrator.js';
 import { seedReferenceData } from '../utils/seedReferenceData.js';
-import { registerSource, issueCredential, recordHeartbeat } from '../services/integrationService.js';
-import { ingestEvent, logIntegration } from '../services/auditIngestionService.js';
+import { ingestEvent } from '../services/auditIngestionService.js';
 import { recordInternalEvent } from '../services/auditService.js';
-import { applyAlertAction, evaluateApiAuthFailure, formatAlertId } from '../services/alertService.js';
-import { createCase, assignCase, changeStatus, addNote, updateFindings } from '../services/investigationService.js';
+import { applyAlertAction, formatAlertId } from '../services/alertService.js';
 import { createUser } from '../services/userService.js';
-import { executeVerification } from '../services/qaVerificationService.js';
+import { verifyChain } from '../services/auditIntegrityService.js';
 import { sessionIdentity } from '../middleware/auth.js';
-import { saveDemoCredentials } from '../services/demoTrafficService.js';
 
 const DEMO_PASSWORD = 'Demo@12345';
 
@@ -74,18 +71,16 @@ const run = async () => {
     const user = existing || await createUser({ ...s, password: DEMO_PASSWORD }, adminId, null);
     accounts[s.username] = sessionIdentity(await User.findByPk(user.id, { include: [{ model: Role, as: 'role' }] }));
   }
-  const auditor = accounts['rhea.auditor'];
   const investigator = accounts['marco.investigator'];
 
   // 2. Demo source systems ---------------------------------------------------
   const types = new Map((await AuditEventType.findAll({ raw: true })).map((t) => [t.code, t]));
   const makeSource = async (code, name, description, expected) => {
-    const source = await sequelize.transaction((t) => registerSource({ systemCode: code, name, description, environment: 'TEST' }, admin.id, t));
-    const { credential, secret } = await sequelize.transaction((t) => issueCredential(source.id, 'Sample data', admin.id, t));
+    const source = await SourceSystem.create({ systemCode: code, name, description, environment: 'TEST', status: 'ACTIVE', registeredByUserId: admin.id, registeredAt: new Date() });
     for (const [eventCode, module] of expected) {
       await AuditEventRegistry.create({ sourceSystemId: source.id, eventTypeId: types.get(eventCode).id, sourceModule: module, isRequired: true, createdByUserId: admin.id });
     }
-    return { source: (await SourceSystem.findByPk(source.id)).get({ plain: true }), credential, secret };
+    return { source: (await SourceSystem.findByPk(source.id)).get({ plain: true }) };
   };
   const pos = await makeSource('DEMO_POS', 'Demo POS', 'Sample point-of-sale system.', [
     ['LOGIN_SUCCESS', 'Authentication'], ['LOGIN_FAILED', 'Authentication'], ['TRANSACTION_CREATED', 'Sales'], ['TRANSACTION_UPDATED', 'Sales'],
@@ -95,9 +90,6 @@ const run = async () => {
     ['LOGIN_SUCCESS', 'Authentication'], ['STOCK_IN', 'Stock'], ['STOCK_OUT', 'Stock'], ['INVENTORY_ADJUSTMENT', 'Stock'],
     ['INVENTORY_UPDATED', 'Inventory'], ['REPORT_EXPORTED', 'Reports'], ['LOGOUT', 'Authentication']
   ]);
-
-  // Keys for optional live sample traffic (DEMO_TRAFFIC=true). Stored locally, git-ignored.
-  saveDemoCredentials({ DEMO_POS: { keyId: pos.credential.keyId, secret: pos.secret }, DEMO_INVENTORY: { keyId: inv.credential.keyId, secret: inv.secret } });
 
   // 3. Event generation ------------------------------------------------------
   const queue = [];
@@ -150,7 +142,6 @@ const run = async () => {
   for (let i = 0; i < 3; i += 1) add(POS, at(4, 13, 20 + i * 4), POS_USERS[1], 'ACCESS_DENIED', { sourceModule: 'Settings', outcome: 'DENIED', description: 'Tried to open price override settings' });
   for (let i = 0; i < 3; i += 1) add(POS, at(3, 16, 5 + i * 5), POS_USERS[3], 'ROLE_CHANGED', { sourceModule: 'User Management', entity: { type: 'User', id: `POS-10${i + 3}` }, description: 'Changed user role', changes: { before: { role: 'Cashier' }, after: { role: 'Supervisor' } } });
   for (let i = 0; i < 6; i += 1) add(POS, at(1, 14, 2 + i), POS_USERS[3], 'DELETE', { sourceModule: 'Products', entity: { type: 'Product', id: `PRD-${700 + i}` }, description: `Deleted product PRD-${700 + i}`, changes: { before: { name: pick(MEDICINES), price: between(50, 900) }, after: null }, severity: 'HIGH' });
-  add(POS, at(5, 23, 20), POS_USERS[3], 'SETTINGS_MODIFIED', { sourceModule: 'Settings', entity: { type: 'Setting', id: 'discount.max' }, description: 'Changed maximum discount', changes: { before: { maxDiscount: 10 }, after: { maxDiscount: 35 } } });
   const voidHour = Math.max(8, Math.min(now.getHours() - 1, 13));
   for (let i = 0; i < 4; i += 1) add(POS, at(0, voidHour, 5 + i * 9), POS_USERS[0], 'TRANSACTION_VOIDED', { sourceModule: 'Sales', entity: { type: 'SalesTransaction', id: `SALE-9${String(i).padStart(4, '0')}` }, description: 'Voided completed sale', changes: { before: { status: 'Completed' }, after: { status: 'Voided', reason: 'Customer request' } }, severity: 'MEDIUM' });
 
@@ -158,8 +149,7 @@ const run = async () => {
   const cutoff = now.getTime() - 60000;
   const events = queue.filter((e) => e.occurredAt.getTime() < cutoff).sort((a, b) => a.occurredAt - b.occurredAt);
 
-  process.stdout.write(`Sending ${events.length} events through the ingestion pipeline`);
-  const sent = [];
+  process.stdout.write(`Recording ${events.length} events through the ingestion pipeline`);
   for (const [i, e] of events.entries()) {
     const payload = {
       eventId: crypto.randomUUID(),
@@ -172,35 +162,14 @@ const run = async () => {
       ...e.fields
     };
     await ingestEvent({
-      payload, sourceSystem: e.sys.source, credential: e.sys.credential, channel: 'API',
-      context: { endpoint: '/api/v1/audit-events', method: 'POST', ipAddress: e.actor.ip, deliveryAttempt: 1 },
+      payload, sourceSystem: e.sys.source, channel: 'API',
       receivedAt: new Date(e.occurredAt.getTime() + between(300, 2500))
     });
-    if (i % 3 === 0) sent.push({ payload, sys: e.sys });
     if (i % 100 === 0) process.stdout.write('.');
   }
   console.log(' done');
 
-  // Integration noise: retries (duplicates), invalid payloads, failed authentication
-  for (const { payload, sys } of sent.slice(-2)) {
-    await ingestEvent({ payload, sourceSystem: sys.source, credential: sys.credential, context: { endpoint: '/api/v1/audit-events', method: 'POST', ipAddress: '10.10.2.14', deliveryAttempt: 2 } });
-  }
-  const bad = [
-    { eventId: crypto.randomUUID(), occurredAt: new Date().toISOString(), sourceSystem: 'DEMO_INVENTORY', sourceModule: 'Stock', actor: { username: 'rlopez' }, action: 'STOCK_TRANSFER', description: 'Transfer to branch', outcome: 'SUCCESS' },
-    { eventId: crypto.randomUUID(), occurredAt: new Date().toISOString(), sourceSystem: 'DEMO_INVENTORY', sourceModule: 'Stock', actor: { username: 'rlopez' }, action: 'INVENTORY_ADJUSTMENT', entity: { type: 'InventoryItem', id: 'SKU-1003' }, description: 'Adjustment without values', outcome: 'SUCCESS' }
-  ];
-  for (const payload of bad) await ingestEvent({ payload, sourceSystem: inv.source, credential: inv.credential, context: { endpoint: '/api/v1/audit-events', method: 'POST', ipAddress: '10.10.2.14' } });
-  for (let i = 0; i < 5; i += 1) {
-    await logIntegration({ keyId: 'msk_unknown0001', endpoint: '/api/v1/audit-events', method: 'POST', httpStatus: 401, outcome: 'REJECTED_AUTH', errorCode: 'INVALID_CREDENTIALS', errorDetails: [{ message: 'Authentication failed.' }], ipAddress: '203.0.113.45' });
-  }
-  await evaluateApiAuthFailure({ keyId: null, ipAddress: '203.0.113.45', sourceSystemId: null });
-
-  for (const sys of [pos, inv]) {
-    await recordHeartbeat(sys.source, { pendingEvents: 0, failedDeliveries: 0, version: 'demo-client 1.0', status: 'running' });
-    await logIntegration({ sourceSystemId: sys.source.id, credentialId: sys.credential.id, keyId: sys.credential.keyId, endpoint: '/api/v1/heartbeat', method: 'POST', httpStatus: 200, outcome: 'HEARTBEAT' });
-  }
-
-  // 4. Alert review & investigations ----------------------------------------
+  // 4. Alert review -----------------------------------------------------------
   const alertOf = (type) => Alert.findOne({ where: { alertType: type }, order: [['id', 'ASC']] });
   const act = async (alert, action, actor, extra = {}) => sequelize.transaction(async (transaction) => {
     const result = await applyAlertAction(alert.id, action, { userId: actor.id, ...extra }, transaction);
@@ -218,31 +187,22 @@ const run = async () => {
 
   const deletions = await alertOf('MASS_DELETION');
   if (deletions) {
-    const c = await createCase({ title: 'Bulk product deletion in Demo POS', description: 'Six products were deleted within minutes by the store manager account.', severity: 'CRITICAL', alertId: deletions.id, assignedToUserId: investigator.id }, adminId, null);
-    await changeStatus(c.id, 'UNDER_INVESTIGATION', 'Started review', investigator, null);
-    await addNote(c.id, 'Store manager says the products were discontinued. Waiting for written approval from operations.', 'NOTE', investigator, null);
-  }
-  const offHours = await alertOf('OFF_HOURS_ADMIN');
-  if (offHours) {
-    const c = await createCase({ title: 'Late-night discount change', description: 'Maximum discount raised from 10% to 35% at 23:20.', severity: 'MEDIUM', alertId: offHours.id }, adminId, null);
-    await assignCase(c.id, investigator.id, adminId, null);
-    await changeStatus(c.id, 'UNDER_INVESTIGATION', null, investigator, null);
-    await updateFindings(c.id, { findings: 'Change was approved for a weekend promotion. Value restored on Monday.', resolutionNotes: 'Approved promotion. Recommend scheduling changes during business hours.' }, investigator, null);
-    await changeStatus(c.id, 'RESOLVED', 'Confirmed with operations manager', investigator, null);
+    await act(deletions, 'assign', investigator, { assigneeId: investigator.id, note: 'Please confirm with the store manager.' });
+    await act(deletions, 'note', investigator, { note: 'Store manager says the products were discontinued. Waiting for written approval from operations.' });
   }
 
-  // 5. QA verification --------------------------------------------------------
-  const qa = await executeVerification({ user: auditor, trigger: 'MANUAL' });
+  // 5. Confirm the hash chain is intact ---------------------------------------
+  const chain = await verifyChain();
 
   console.log(`\nSample data ready.
   Systems:   Demo POS, Demo Inventory (test systems)
-  Events:    ${events.length} sent through the API pipeline
+  Events:    ${events.length} recorded
   Alerts:    ${await Alert.count()}
-  QA run:    ${qa.overallResult}
+  Integrity: ${chain.failures.length ? `${chain.failures.length} record(s) FAILED verification` : `all ${chain.checked} record(s) verified`}
 
   Sample staff accounts (password: ${DEMO_PASSWORD})
     rhea.auditor@medisentinel.local        Auditor
-    marco.investigator@medisentinel.local  Investigator
+    marco.investigator@medisentinel.local  Alert Reviewer
     liza.viewer@medisentinel.local         Read-Only Viewer`);
 };
 

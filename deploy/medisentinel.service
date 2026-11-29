@@ -1,0 +1,20 @@
+[Unit]
+Description=MediSentinel audit trail server
+After=network.target mysql.service
+Requires=mysql.service
+
+[Service]
+Type=simple
+User=medisentinel
+Group=medisentinel
+WorkingDirectory=/opt/medisentinel
+EnvironmentFile=/opt/medisentinel/.env
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

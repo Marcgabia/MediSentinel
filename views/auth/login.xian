@@ -22,8 +22,7 @@
       </button>
 
       <div class="auth-card">
-        <div class="mb-8 flex items-center gap-2.5 lg:hidden">
-          <span class="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-[#ffffff] p-1 shadow-sm ring-1 ring-slate-200/80"><img src="/img/logo-mark.png?v=3" alt="" class="h-full w-full object-contain" /></span>
+        <div class="mb-8 lg:hidden">
           <span class="text-lg font-bold tracking-tight text-slate-900">MediSentinel</span>
         </div>
 

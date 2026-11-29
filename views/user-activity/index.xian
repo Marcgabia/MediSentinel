@@ -2,51 +2,59 @@
 <div class="page-head">
   <div>
     <h1 class="page-title">User Activity</h1>
-    <p class="page-sub">Users are tracked per system</p>
+    <p class="page-sub">Who did what in each connected system, built from the audit events those systems send</p>
   </div>
 </div>
 
-<section class="grid grid-cols-1 gap-5 xl:grid-cols-2">
-  <div class="card">
-    <div class="card-header"><h2 class="card-title">Failed logins</h2><span class="text-xs text-slate-400">7 days</span></div>
-    {{#if overview.failedLogins.length}}
-    <table class="table"><tbody>
-      {{#each overview.failedLogins}}<tr><td><a class="link" href="{{link}}">{{default username userKey}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-right"><span class="font-semibold text-red-600">{{n}}</span> <span class="text-xs text-slate-400">· {{ago last}}</span></td></tr>{{/each}}
-    </tbody></table>
-    {{else}}<div class="empty">None</div>{{/if}}
+{{!-- One card per connected system ------------------------------------------ --}}
+<section>
+  <div class="mb-3 flex items-baseline justify-between">
+    <h2 class="text-sm font-semibold text-slate-900">Connected systems</h2>
+    <span class="text-xs text-slate-400">Click a system to list only its users</span>
   </div>
-  <div class="card">
-    <div class="card-header"><h2 class="card-title">Access denied</h2><span class="text-xs text-slate-400">7 days</span></div>
-    {{#if overview.denied.length}}
-    <table class="table"><tbody>
-      {{#each overview.denied}}<tr><td><a class="link" href="{{link}}">{{default actorUsername actorUserId}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-xs text-slate-500">{{truncate description 60}}</td><td class="whitespace-nowrap text-right text-xs text-slate-400"><a href="/audit/{{id}}">{{ago occurredAt}}</a></td></tr>{{/each}}
-    </tbody></table>
-    {{else}}<div class="empty">None</div>{{/if}}
+  {{#if systems.length}}
+  <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+    {{#each systems}}
+    <a href="/user-activity?sourceSystemId={{id}}" class="card block p-4 transition hover:shadow-md {{#if selected}}ring-2 ring-brand-500{{/if}}">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="truncate font-semibold text-slate-900">{{name}}</div>
+          <div class="mono text-xs text-slate-400">{{systemCode}}{{#if (ne environment "PRODUCTION")}} · {{humanize environment}}{{/if}}</div>
+        </div>
+        {{badge feed}}
+      </div>
+      <dl class="mt-4 grid grid-cols-4 gap-2 text-center">
+        <div><dt class="text-[11px] text-slate-400">Users 24h</dt><dd class="text-lg font-semibold text-slate-900">{{number users24h}}</dd></div>
+        <div><dt class="text-[11px] text-slate-400">Events 24h</dt><dd class="text-lg font-semibold text-slate-900">{{number events24h}}</dd></div>
+        <div><dt class="text-[11px] text-slate-400">Failed logins 7d</dt><dd class="text-lg font-semibold {{#if failedLogins7d}}text-red-600{{else}}text-slate-900{{/if}}">{{number failedLogins7d}}</dd></div>
+        <div><dt class="text-[11px] text-slate-400">Denied 7d</dt><dd class="text-lg font-semibold {{#if denied7d}}text-violet-600{{else}}text-slate-900{{/if}}">{{number denied7d}}</dd></div>
+      </dl>
+      <div class="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-500">
+        {{#if lastEventReceivedAt}}Last event received {{ago lastEventReceivedAt}}{{else}}Waiting for the first event from this system{{/if}}
+      </div>
+    </a>
+    {{/each}}
   </div>
-  <div class="card">
-    <div class="card-header"><h2 class="card-title">Role and permission changes</h2></div>
-    {{#if overview.roleChanges.length}}
-    <table class="table"><tbody>
-      {{#each overview.roleChanges}}<tr><td><a class="link" href="{{link}}">{{default actorUsername actorUserId}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-xs text-slate-500">{{action actionType}} · {{entityId}}</td><td class="whitespace-nowrap text-right text-xs text-slate-400"><a href="/audit/{{id}}">{{ago occurredAt}}</a></td></tr>{{/each}}
-    </tbody></table>
-    {{else}}<div class="empty">None</div>{{/if}}
-  </div>
-  <div class="card">
-    <div class="card-header"><h2 class="card-title">Repeated sensitive actions</h2><span class="text-xs text-slate-400">24 hours</span></div>
-    {{#if overview.repeatedSensitive.length}}
-    <table class="table"><tbody>
-      {{#each overview.repeatedSensitive}}<tr><td><a class="link" href="{{link}}">{{default username userKey}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-right font-semibold">{{n}}</td></tr>{{/each}}
-    </tbody></table>
-    {{else}}<div class="empty">None</div>{{/if}}
-  </div>
+  {{else}}
+  <div class="card"><div class="empty">No external system is registered yet. Once the POS, Inventory or Kiosk is connected and sends events, it appears here.</div></div>
+  {{/if}}
 </section>
 
+{{!-- The users list -------------------------------------------------------- --}}
 <div class="card">
-  <div class="card-header"><h2 class="card-title">All users</h2></div>
-  <form method="GET" action="/user-activity" class="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 md:grid-cols-3 xl:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">{{#if selectedSystem}}Users of {{selectedSystem.name}}{{else}}All users{{/if}}</h2>
+      <p class="mt-0.5 text-xs text-slate-500">{{number totalUsers}} user identit{{#if (eq totalUsers 1)}}y{{else}}ies{{/if}} · one row per user per system</p>
+    </div>
+    {{#if hasFilters}}<a href="/user-activity" class="text-xs font-medium text-slate-500 hover:text-slate-900">Clear filters</a>{{/if}}
+  </div>
+  <form method="GET" action="/user-activity" class="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 md:grid-cols-3 xl:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr_auto]">
     <input class="input" name="search" value="{{filters.search}}" placeholder="Username or user ID" aria-label="Search" />
     <select class="input" name="sourceSystemId" aria-label="System"><option value="">All systems</option>{{#each sources}}<option value="{{id}}" {{selected id ../filters.sourceSystemId}}>{{name}}</option>{{/each}}</select>
-    <select class="input" name="role" aria-label="Role"><option value="">All roles</option>{{#each roles}}<option value="{{this}}" {{selected this ../filters.role}}>{{this}}</option>{{/each}}</select>
+    <select class="input" name="role" aria-label="Role"><option value="">All reported roles</option>{{#each roles}}<option value="{{this}}" {{selected this ../filters.role}}>{{this}}</option>{{/each}}</select>
+    <input class="input" type="date" name="from" value="{{filters.from}}" aria-label="Active from" title="Active from" />
+    <input class="input" type="date" name="to" value="{{filters.to}}" aria-label="Active to" title="Active to" />
     <select class="input" name="sort" aria-label="Sort">
       <option value="activity" {{selected "activity" filters.sort}}>Latest activity</option>
       <option value="total" {{selected "total" filters.sort}}>Most activity</option>
@@ -57,17 +65,64 @@
   </form>
   {{#if actors.length}}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>User</th><th>System</th><th>Role</th><th>Events</th><th>Failed</th><th>Last active</th></tr></thead>
+    <thead><tr>
+      <th>User</th><th>System</th><th>Role <span class="font-normal normal-case text-slate-400">(as reported)</span></th>
+      <th class="text-right">Events</th><th class="text-right">Successful</th><th class="text-right">Failed</th><th class="text-right">Denied</th><th>Last active</th>
+    </tr></thead>
     <tbody>{{#each actors}}<tr>
-      <td><a class="cell-main hover:text-emerald-700" href="{{link}}">{{default username userKey}}</a>{{#if userId}}<div class="mono text-slate-400">{{userId}}</div>{{/if}}</td>
+      <td><a class="cell-main hover:text-emerald-700" href="{{link}}">{{default username userKey}}</a>{{#if userId}}<div class="mono text-xs text-slate-400">ID {{userId}}</div>{{/if}}</td>
       <td class="text-slate-600">{{sourceSystemName}}</td>
       <td class="text-slate-600">{{default role "—"}}</td>
-      <td>{{number total}}</td>
-      <td class="{{#if failed}}font-medium text-red-600{{/if}}">{{number failed}}</td>
+      <td class="text-right">{{number total}}</td>
+      <td class="text-right text-emerald-700">{{number success}}</td>
+      <td class="text-right {{#if failed}}font-medium text-red-600{{else}}text-slate-400{{/if}}">{{number failed}}</td>
+      <td class="text-right {{#if denied}}font-medium text-violet-600{{else}}text-slate-400{{/if}}">{{number denied}}</td>
       <td class="whitespace-nowrap text-slate-500">{{ago lastActivity}}</td>
     </tr>{{/each}}</tbody>
   </table></div>
   {{> pagination}}
-  {{else}}<div class="empty">No users found</div>{{/if}}
+  {{else}}<div class="empty">{{#if hasFilters}}No users match these filters{{else}}No user activity recorded yet. Users appear as soon as a connected system sends its first event.{{/if}}</div>{{/if}}
 </div>
+
+{{!-- Patterns worth a closer look ----------------------------------------- --}}
+<section>
+  <div class="mb-3">
+    <h2 class="text-sm font-semibold text-slate-900">Needs attention</h2>
+    <p class="text-xs text-slate-500">Patterns across all connected systems. They are prompts to review the trail, not proof of wrongdoing.</p>
+  </div>
+  <div class="grid grid-cols-1 gap-5 xl:grid-cols-2">
+    <div class="card">
+      <div class="card-header"><div><h3 class="card-title">Failed logins</h3><p class="mt-0.5 text-xs text-slate-500">Users whose sign-in attempts failed</p></div><span class="text-xs text-slate-400">7 days</span></div>
+      {{#if overview.failedLogins.length}}
+      <table class="table"><tbody>
+        {{#each overview.failedLogins}}<tr><td><a class="link" href="{{link}}">{{default username userKey}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-right"><span class="font-semibold text-red-600">{{n}}</span> <span class="text-xs text-slate-400">failed · last {{ago last}}</span></td></tr>{{/each}}
+      </tbody></table>
+      {{else}}<div class="empty">No failed logins</div>{{/if}}
+    </div>
+    <div class="card">
+      <div class="card-header"><div><h3 class="card-title">Access denied</h3><p class="mt-0.5 text-xs text-slate-500">A POS, Inventory or Kiosk user tried something their role in that system does not allow</p></div><span class="text-xs text-slate-400">7 days</span></div>
+      {{#if overview.denied.length}}
+      <table class="table"><tbody>
+        {{#each overview.denied}}<tr><td><a class="link" href="{{link}}">{{default actorUsername actorUserId}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-xs text-slate-500">{{truncate description 60}}</td><td class="whitespace-nowrap text-right text-xs text-slate-400"><a href="/audit/{{id}}">{{ago occurredAt}}</a></td></tr>{{/each}}
+      </tbody></table>
+      {{else}}<div class="empty">No denied actions</div>{{/if}}
+    </div>
+    <div class="card">
+      <div class="card-header"><div><h3 class="card-title">Role and permission changes</h3><p class="mt-0.5 text-xs text-slate-500">Who changed a user's role or permissions in a connected system</p></div></div>
+      {{#if overview.roleChanges.length}}
+      <table class="table"><tbody>
+        {{#each overview.roleChanges}}<tr><td><a class="link" href="{{link}}">{{default actorUsername actorUserId}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-xs text-slate-500">{{action actionType}} · {{entityId}}</td><td class="whitespace-nowrap text-right text-xs text-slate-400"><a href="/audit/{{id}}">{{ago occurredAt}}</a></td></tr>{{/each}}
+      </tbody></table>
+      {{else}}<div class="empty">No role or permission changes</div>{{/if}}
+    </div>
+    <div class="card">
+      <div class="card-header"><div><h3 class="card-title">Repeated sensitive actions</h3><p class="mt-0.5 text-xs text-slate-500">Three or more sensitive actions (voids, deletions, price changes …) by one user</p></div><span class="text-xs text-slate-400">24 hours</span></div>
+      {{#if overview.repeatedSensitive.length}}
+      <table class="table"><tbody>
+        {{#each overview.repeatedSensitive}}<tr><td><a class="link" href="{{link}}">{{default username userKey}}</a><div class="cell-sub">{{sourceSystemName}}</div></td><td class="text-xs text-slate-500">{{truncate actions 60}}</td><td class="text-right font-semibold">{{n}}</td></tr>{{/each}}
+      </tbody></table>
+      {{else}}<div class="empty">No repeated sensitive actions</div>{{/if}}
+    </div>
+  </div>
+</section>
 {{> footer}}

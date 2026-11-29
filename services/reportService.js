@@ -1,10 +1,9 @@
 import { Op } from 'sequelize';
 import {
-  sequelize, AuditLog, Alert, InvestigationCase, IntegrationLog, QaRun, QaResult, QaFinding, SourceSystem, User
+  sequelize, AuditLog, Alert, SourceSystem, User
 } from '../models/index.js';
 import { buildAuditWhere } from './auditService.js';
-import { listSourcesWithHealth } from './integrationService.js';
-import { formatRunId } from './qaVerificationService.js';
+import { verifyChain, findDuplicateEventIds, appendOnlyTriggersPresent } from './auditIntegrityService.js';
 import { localDate, ymd } from '../utils/sqlDates.js';
 
 /**
@@ -24,10 +23,7 @@ export const REPORTS = {
   FAILED_ACTIVITY: { name: 'Failed Activity Report', description: 'Events with FAILURE or DENIED outcomes.', defaultDays: 6 },
   SUSPICIOUS_ACTIVITY: { name: 'Suspicious Activity Report', description: 'Alerts raised by detection rules.', defaultDays: 29 },
   ADMINISTRATIVE_ACTIVITY: { name: 'Administrative Activity Report', description: 'Role, permission, account, settings and report events.', defaultDays: 29 },
-  INVESTIGATION: { name: 'Audit Investigation Report', description: 'Investigation cases opened or updated in the period.', defaultDays: 89 },
-  INTEGRATION_PERFORMANCE: { name: 'Integration Performance Report', description: 'API requests, failures and delivery delay per source system.', defaultDays: 6 },
-  INTEGRITY_VERIFICATION: { name: 'Audit Integrity Verification Report', description: 'Results of integrity checks from QA verification runs.', defaultDays: 29 },
-  QA_REPORT: { name: 'Quality Assurance Report', description: 'QA verification runs, outcomes and findings.', defaultDays: 29 }
+  INTEGRITY_VERIFICATION: { name: 'Audit Integrity Verification Report', description: 'Live tamper check of the whole audit trail: signatures, hash chain, duplicates and append-only protection.', defaultDays: 0 }
 };
 
 export const resolvePeriod = (code, q = {}) => {
@@ -186,78 +182,46 @@ const builders = {
     const where = eventWhere(q, period, { actionCategory: { [Op.in]: ['ADMINISTRATIVE', 'SYSTEM'] } });
     return { summary: await outcomeSummary(where), columns: EVENT_COLUMNS, rows: await eventRows(where, limit) };
   },
-  async INVESTIGATION(q, period, limit) {
-    const where = { [Op.or]: [{ createdAt: { [Op.between]: [period.from, period.to] } }, { updatedAt: { [Op.between]: [period.from, period.to] } }] };
-    if (q.sourceSystemId) where.sourceSystemId = Number(q.sourceSystemId);
-    if (q.severity && ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(q.severity)) where.severity = q.severity;
-    const rows = await InvestigationCase.findAll({ where, include: [{ model: User, as: 'assignedTo', attributes: ['fullName'] }, { model: SourceSystem, as: 'sourceSystem', attributes: ['name'] }], order: [['createdAt', 'DESC']], limit });
-    const plain = rows.map((c) => c.get({ plain: true }));
-    const by = (s) => plain.filter((c) => c.status === s).length;
-    return {
-      summary: [{ label: 'Cases', value: plain.length }, { label: 'Open', value: by('OPEN') }, { label: 'Under investigation', value: by('UNDER_INVESTIGATION') }, { label: 'Pending review', value: by('PENDING_REVIEW') }, { label: 'Resolved / closed', value: by('RESOLVED') + by('CLOSED') }],
-      columns: [{ key: 'caseNumber', label: 'Case ID' }, { key: 'title', label: 'Title' }, { key: 'source', label: 'Source System' }, { key: 'severity', label: 'Severity' }, { key: 'status', label: 'Status' }, { key: 'assignee', label: 'Investigator' }, { key: 'createdAt', label: 'Created' }, { key: 'updatedAt', label: 'Last Updated' }, { key: 'findings', label: 'Findings' }, { key: 'resolutionNotes', label: 'Resolution Notes' }],
-      rows: plain.map((c) => ({ ...c, source: c.sourceSystem?.name || '—', assignee: c.assignedTo?.fullName || 'Unassigned', link: `/investigations/${c.id}` }))
-    };
-  },
-  async INTEGRATION_PERFORMANCE(q, period) {
-    const where = { createdAt: { [Op.between]: [period.from, period.to] } };
-    if (q.sourceSystemId) where.sourceSystemId = Number(q.sourceSystemId);
-    const rows = await IntegrationLog.findAll({
-      where,
-      attributes: ['sourceSystemId',
-        [sequelize.fn('COUNT', sequelize.col('id')), 'requests'],
-        [sequelize.literal("SUM(outcome = 'ACCEPTED')"), 'accepted'], [sequelize.literal("SUM(outcome = 'DUPLICATE')"), 'duplicates'],
-        [sequelize.literal("SUM(outcome = 'REJECTED_VALIDATION')"), 'invalid'], [sequelize.literal("SUM(outcome = 'REJECTED_AUTH')"), 'authFailures'],
-        [sequelize.literal("SUM(outcome IN ('ERROR','RATE_LIMITED','REJECTED_FORBIDDEN','CONFLICT'))"), 'errors'],
-        [sequelize.literal("SUM(outcome = 'HEARTBEAT')"), 'heartbeats'],
-        [sequelize.literal("AVG(CASE WHEN outcome = 'ACCEPTED' THEN deliveryDelayMs END)"), 'avgDelay'],
-        [sequelize.literal("MAX(CASE WHEN outcome = 'ACCEPTED' THEN deliveryDelayMs END)"), 'maxDelay'],
-        [sequelize.fn('AVG', sequelize.col('processingMs')), 'avgProcessing']],
-      group: ['sourceSystemId'], raw: true
-    });
-    const sources = new Map((await listSourcesWithHealth()).map((s) => [s.id, s]));
-    const out = rows.map((r) => {
-      const s = sources.get(r.sourceSystemId);
+  // Verified live against the whole trail when the report is generated (the chain can only be
+  // checked end to end, so the date filters do not narrow this report).
+  async INTEGRITY_VERIFICATION() {
+    const [chain, duplicates, triggers] = await Promise.all([verifyChain(), findDuplicateEventIds(), appendOnlyTriggersPresent()]);
+    const failing = (codes) => chain.failures.filter((f) => f.issues.some((i) => codes.includes(i.code)));
+    const sample = (list) => (list.length ? `Audit #${list.slice(0, 10).map((f) => f.auditLogId).join(', #')}${list.length > 10 ? ` and ${list.length - 10} more` : ''}` : '');
+    const check = (name, codes) => {
+      const items = failing(codes);
+      const failed = codes.reduce((s, c) => s + (chain.issueCounts[c] || 0), 0);
       return {
-        source: s?.name || 'Unknown / unauthenticated caller', health: s?.health.label || '—',
-        requests: Number(r.requests), accepted: Number(r.accepted || 0), duplicates: Number(r.duplicates || 0), invalid: Number(r.invalid || 0),
-        authFailures: Number(r.authFailures || 0), errors: Number(r.errors || 0), heartbeats: Number(r.heartbeats || 0),
-        avgDelaySec: r.avgDelay !== null ? Math.round(Number(r.avgDelay) / 100) / 10 : '', maxDelaySec: r.maxDelay !== null ? Math.round(Number(r.maxDelay) / 100) / 10 : '',
-        avgProcessingMs: r.avgProcessing !== null ? Math.round(Number(r.avgProcessing)) : '',
-        link: r.sourceSystemId ? `/integrations/${r.sourceSystemId}` : '/integrations/logs?sourceSystemId=unknown'
+        check: name, result: chain.checked ? (failed ? 'FAIL' : 'PASS') : 'NOT_TESTED', checked: chain.checked, failed,
+        detail: chain.checked ? (failed ? sample(items) : `All ${chain.checked} record(s) passed.`) : 'No audit records exist yet.'
       };
-    });
-    const tot = (k) => out.reduce((s, r) => s + r[k], 0);
-    return {
-      summary: [{ label: 'API requests', value: tot('requests') }, { label: 'Accepted events', value: tot('accepted') }, { label: 'Invalid submissions', value: tot('invalid') }, { label: 'Auth failures', value: tot('authFailures') }, { label: 'Other errors', value: tot('errors') }],
-      columns: [{ key: 'source', label: 'Source System' }, { key: 'health', label: 'Current Health' }, { key: 'requests', label: 'Requests' }, { key: 'accepted', label: 'Accepted' }, { key: 'duplicates', label: 'Duplicates' }, { key: 'invalid', label: 'Invalid' }, { key: 'authFailures', label: 'Auth Failures' }, { key: 'errors', label: 'Errors' }, { key: 'heartbeats', label: 'Heartbeats' }, { key: 'avgDelaySec', label: 'Avg Delay (s)' }, { key: 'maxDelaySec', label: 'Max Delay (s)' }, { key: 'avgProcessingMs', label: 'Avg Processing (ms)' }],
-      rows: out
     };
-  },
-  async INTEGRITY_VERIFICATION(q, period, limit) {
-    const runs = await QaRun.findAll({ where: { status: 'COMPLETED', startedAt: { [Op.between]: [period.from, period.to] } }, order: [['id', 'DESC']], limit, raw: true });
-    const results = runs.length ? await QaResult.findAll({ where: { runId: { [Op.in]: runs.map((r) => r.id) }, category: 'AUDIT_INTEGRITY' }, raw: true }) : [];
-    const rows = runs.map((run) => {
-      const rs = results.filter((r) => r.runId === run.id);
-      const get = (code) => rs.find((r) => r.checkCode === code)?.status || 'NOT_TESTED';
-      const failures = rs.reduce((s, r) => s + r.itemsFailed, 0);
-      return { runCode: formatRunId(run.id), startedAt: run.startedAt, recordsVerified: run.recordsVerified, signatures: get('AI_SIGNATURE'), chain: get('AI_CHAIN'), missing: get('AI_MISSING'), duplicates: get('AI_DUPLICATES'), appendOnly: get('AI_APPEND_ONLY'), failures, link: `/qa/runs/${run.id}` };
-    });
-    const openIntegrity = await QaFinding.count({ where: { category: 'AUDIT_INTEGRITY', status: { [Op.in]: ['OPEN', 'UNDER_INVESTIGATION'] } } });
+    const triggersMissing = (triggers.update ? 0 : 1) + (triggers.delete ? 0 : 1);
+    const rows = [
+      check('Integrity signature validity', ['SIGNATURE_MISMATCH']),
+      check('Missing integrity information', ['MISSING_INTEGRITY']),
+      check('Hash / signature format', ['INVALID_HASH_FORMAT']),
+      check('Signing key availability', ['UNKNOWN_SIGNING_KEY']),
+      check('Hash-chain continuity', ['CHAIN_BROKEN']),
+      {
+        check: 'Duplicate event identifiers', result: duplicates.length ? 'FAIL' : (chain.checked ? 'PASS' : 'NOT_TESTED'), checked: chain.checked, failed: duplicates.length,
+        detail: duplicates.length ? duplicates.slice(0, 10).map((d) => `${d.eventId} ×${d.occurrences}`).join(', ') : 'Every (source, eventId) pair is unique.'
+      },
+      {
+        check: 'Append-only database protection', result: triggersMissing ? 'FAIL' : 'PASS', checked: 2, failed: triggersMissing,
+        detail: triggersMissing ? `Missing trigger(s): ${[!triggers.update && 'UPDATE', !triggers.delete && 'DELETE'].filter(Boolean).join(', ')} on audit_logs.` : 'UPDATE and DELETE triggers are installed on audit_logs.'
+      }
+    ];
     return {
-      summary: [{ label: 'Verification runs', value: rows.length }, { label: 'Runs with integrity failures', value: rows.filter((r) => r.failures > 0).length }, { label: 'Latest records verified', value: rows[0]?.recordsVerified ?? 0 }, { label: 'Open integrity findings', value: openIntegrity }],
-      columns: [{ key: 'runCode', label: 'Run ID' }, { key: 'startedAt', label: 'Executed' }, { key: 'recordsVerified', label: 'Records Verified' }, { key: 'signatures', label: 'Signatures' }, { key: 'chain', label: 'Hash Chain' }, { key: 'missing', label: 'Missing Integrity' }, { key: 'duplicates', label: 'Duplicate IDs' }, { key: 'appendOnly', label: 'Append-only Protection' }, { key: 'failures', label: 'Failed Items' }],
+      summary: [
+        { label: 'Records verified', value: chain.checked },
+        { label: 'Records failing verification', value: chain.failures.length },
+        { label: 'Chain breaks', value: chain.issueCounts.CHAIN_BROKEN || 0 },
+        { label: 'Duplicate event IDs', value: duplicates.length },
+        { label: 'Missing protection triggers', value: triggersMissing }
+      ],
+      columns: [{ key: 'check', label: 'Check' }, { key: 'result', label: 'Result' }, { key: 'checked', label: 'Items Checked' }, { key: 'failed', label: 'Failed' }, { key: 'detail', label: 'Detail' }],
       rows
-    };
-  },
-  async QA_REPORT(q, period, limit) {
-    const runs = await QaRun.findAll({ where: { startedAt: { [Op.between]: [period.from, period.to] } }, order: [['id', 'DESC']], limit, raw: true });
-    const findings = await QaFinding.findAll({ attributes: ['status', [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['status'], raw: true });
-    const f = Object.fromEntries(findings.map((r) => [r.status, Number(r.n)]));
-    return {
-      summary: [{ label: 'Runs', value: runs.length }, { label: 'Passed runs', value: runs.filter((r) => r.overallResult === 'PASS').length }, { label: 'Open findings', value: (f.OPEN || 0) + (f.UNDER_INVESTIGATION || 0) }, { label: 'Resolved findings', value: f.RESOLVED || 0 }, { label: 'Verified findings', value: f.VERIFIED || 0 }],
-      columns: [{ key: 'runCode', label: 'Run ID' }, { key: 'startedAt', label: 'Executed' }, { key: 'triggerType', label: 'Trigger' }, { key: 'executedByLabel', label: 'Executed By' }, { key: 'totalChecks', label: 'Total Checks' }, { key: 'passedChecks', label: 'Passed' }, { key: 'failedChecks', label: 'Failed' }, { key: 'warningChecks', label: 'Warnings' }, { key: 'overallResult', label: 'Overall Result' }, { key: 'newFindings', label: 'New Findings' }],
-      rows: runs.map((r) => ({ ...r, runCode: formatRunId(r.id), newFindings: r.findingsSummary?.newFindings ?? 0, link: `/qa/runs/${r.id}` }))
     };
   }
 };

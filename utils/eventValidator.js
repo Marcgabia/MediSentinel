@@ -209,7 +209,7 @@ export const validateEvent = (payload, ctx = {}) => {
 };
 
 // ---------------------------------------------------------------------------
-// Traceability fields (all optional; structure only — completeness is a QA concern)
+// Traceability fields (all optional; structure only — completeness is reviewed in the audit views)
 // ---------------------------------------------------------------------------
 const objectField = (payload, field, allowedKeys, add) => {
   const value = payload[field];

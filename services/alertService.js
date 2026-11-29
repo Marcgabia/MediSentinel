@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { sequelize, Alert, AlertActivity, AlertRule, AuditLog, IntegrationLog, SourceSystem, User, InvestigationCase } from '../models/index.js';
+import { sequelize, Alert, AlertActivity, AlertRule, AuditLog, SourceSystem, User } from '../models/index.js';
 import {
   eventMatchesRule, fingerprintFor, thresholdReached, describeAlert
 } from '../utils/alertRuleEngine.js';
@@ -139,37 +139,6 @@ export const evaluateEvent = async (record) => {
   return triggered;
 };
 
-/** Called after an API authentication failure has been written to integration_logs. */
-export const evaluateApiAuthFailure = async ({ keyId, ipAddress, sourceSystemId }) => {
-  try {
-    const rule = (await enabledRules()).find((r) => r.ruleType === 'API_AUTH_FAILURE');
-    if (!rule) return null;
-    const since = new Date(Date.now() - rule.windowMinutes * 60000);
-    const where = { outcome: 'REJECTED_AUTH', createdAt: { [Op.gte]: since } };
-    if (keyId) where.keyId = keyId; else where.ipAddress = ipAddress || null;
-    const count = await IntegrationLog.count({ where });
-    if (!thresholdReached(rule, count)) return null;
-    const subject = keyId ? `key ${keyId}` : `address ${ipAddress || 'unknown'}`;
-    return upsertAlert({
-      rule,
-      fingerprint: `${rule.code}|${keyId ? `key:${keyId}` : `ip:${ipAddress}`}`,
-      sourceSystemId,
-      actorUserId: null,
-      actorUsername: keyId || ipAddress || 'unknown',
-      relatedAuditLogId: null,
-      relatedEventIds: [],
-      count,
-      title: rule.name,
-      description: `${count} failed API sign-ins from ${subject} within ${rule.windowMinutes} min.`,
-      details: { keyId, ipAddress, observedCount: count },
-      notificationType: 'REPEATED_AUTH_FAILURE'
-    });
-  } catch (error) {
-    console.error('[alerts] API auth evaluation failed:', error.message);
-    return null;
-  }
-};
-
 // ---------------------------------------------------------------------------
 // Alert management
 // ---------------------------------------------------------------------------
@@ -210,8 +179,7 @@ export const getAlert = async (id) => {
   const relatedEvents = relatedIds.length
     ? await AuditLog.findAll({ where: { id: { [Op.in]: relatedIds } }, order: [['occurredAt', 'DESC']], raw: true })
     : [];
-  const cases = await InvestigationCase.findAll({ where: { originAlertId: plain.id }, attributes: ['id', 'caseNumber', 'status'], raw: true });
-  return { ...plain, alertCode: formatAlertId(plain.id), relatedEvents, cases };
+  return { ...plain, alertCode: formatAlertId(plain.id), relatedEvents };
 };
 
 export const alertCounts = async () => {

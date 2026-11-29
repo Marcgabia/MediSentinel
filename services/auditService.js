@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { Op } from 'sequelize';
 import {
-  sequelize, AuditLog, SourceSystem, Alert, InvestigationCaseEvent, InvestigationCase, IntegrationLog, AuditEventType
+  sequelize, AuditLog, SourceSystem, Alert, AuditEventType
 } from '../models/index.js';
 import { INTERNAL_SOURCE_CODE, EVENT_SEVERITIES, EVENT_OUTCOMES, EVENT_CATEGORIES } from '../utils/auditConstants.js';
 import { ingestEvent } from './auditIngestionService.js';
@@ -21,7 +21,7 @@ export const getInternalSource = async () => {
 };
 export const resetInternalSourceCache = () => { internalSource = null; };
 
-const clientIp = (req) => {
+export const clientIp = (req) => {
   const raw = req?.ip || req?.socket?.remoteAddress || null;
   if (!raw) return null;
   return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
@@ -60,7 +60,7 @@ export const recordInternalEvent = async ({
     metadata
   };
   if (payload.context && !payload.context.ipAddress) delete payload.context.ipAddress;
-  const result = await ingestEvent({ payload, sourceSystem: source, channel: 'INTERNAL', transaction, skipIntegrationLog: true });
+  const result = await ingestEvent({ payload, sourceSystem: source, channel: 'INTERNAL', transaction });
   if (result.status !== 'accepted') {
     throw new Error(`Internal audit event rejected: ${JSON.stringify(result.errors)}`);
   }
@@ -153,16 +153,14 @@ export const getAuditDetail = async (id) => {
   const log = record.get({ plain: true });
   const integrity = await verifyStoredRecord(log);
   const diffRows = diffChanges(log.previousValues, log.newValues);
-  const [alerts, caseLinks, correlated, integrationLog, eventType] = await Promise.all([
+  const [alerts, correlated, eventType] = await Promise.all([
     Alert.findAll({
       where: { [Op.or]: [{ relatedAuditLogId: log.id }, sequelize.where(sequelize.fn('JSON_CONTAINS', sequelize.col('relatedEventIds'), String(log.id)), 1)] },
       order: [['createdAt', 'DESC']], limit: 20, raw: true
     }),
-    InvestigationCaseEvent.findAll({ where: { auditLogId: log.id }, include: [{ model: InvestigationCase, as: 'case', attributes: ['id', 'caseNumber', 'title', 'status'] }] }),
     log.correlationId
       ? AuditLog.findAll({ where: { correlationId: log.correlationId, id: { [Op.ne]: log.id } }, attributes: ['id', 'eventId', 'actionType', 'sourceSystemName', 'occurredAt', 'outcome'], order: [['occurredAt', 'ASC']], limit: 50, raw: true })
       : [],
-    IntegrationLog.findOne({ where: { auditLogId: log.id, outcome: 'ACCEPTED' }, raw: true }),
     AuditEventType.findOne({ where: { code: log.actionType }, raw: true })
   ]);
   const trace = log.metadata?.trace || null;
@@ -176,9 +174,7 @@ export const getAuditDetail = async (id) => {
     diffSummary: summarizeDiff(diffRows),
     hasChanges: Boolean(log.previousValues || log.newValues),
     alerts: alerts.map((a) => ({ ...a, alertCode: `ALR-${String(a.id).padStart(6, '0')}` })),
-    cases: caseLinks.map((l) => l.case.get({ plain: true })),
     correlated,
-    integrationLog,
     deliveryDelayMs: new Date(log.receivedAt).getTime() - new Date(log.occurredAt).getTime()
   };
 };

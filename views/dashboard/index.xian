@@ -2,7 +2,7 @@
 <div class="page-head">
   <div>
     <h1 class="page-title">Dashboard</h1>
-    <p class="page-sub">Activity across all connected systems</p>
+    <p class="page-sub">Activity across all systems</p>
   </div>
 </div>
 {{> dashboard-tabs}}
@@ -16,9 +16,9 @@
     <div class="stat-label">Today</div>
     <div class="stat-value">{{number summary.todayEvents}}</div>
   </a>
-  <a href="/integrations/monitor" class="stat">
-    <div class="stat-label">Connected systems</div>
-    <div class="stat-value">{{summary.connectedSystems}}<span class="text-base font-normal text-slate-400"> / {{summary.registeredSystems}}</span></div>
+  <a href="/audit" class="stat">
+    <div class="stat-label">Systems active (24h)</div>
+    <div class="stat-value">{{summary.reportingSystems}}<span class="text-base font-normal text-slate-400"> / {{summary.registeredSystems}}</span></div>
   </a>
   <a href="/user-activity" class="stat">
     <div class="stat-label">Active users (24h)</div>
@@ -33,14 +33,20 @@
     <div class="stat-value {{#if summary.criticalAlerts}}text-orange-600{{/if}}">{{number summary.activeAlerts}}</div>
     {{#if summary.criticalAlerts}}<div class="stat-sub text-red-600">{{summary.criticalAlerts}} high or critical</div>{{/if}}
   </a>
-  <a href="/investigations" class="stat">
-    <div class="stat-label">Open investigations</div>
-    <div class="stat-value">{{number summary.pendingInvestigations}}</div>
+  <a href="/user-activity" class="stat">
+    <div class="stat-label">Access denied today</div>
+    <div class="stat-value {{#if summary.deniedToday}}text-violet-600{{/if}}">{{number summary.deniedToday}}</div>
+    <div class="stat-sub">reported by connected systems</div>
   </a>
-  <a href="{{#if summary.qa.id}}/qa/runs/{{summary.qa.id}}{{else}}/qa{{/if}}" class="stat">
-    <div class="stat-label">Last QA check</div>
-    <div class="mt-2">{{badge summary.qa.overallResult}}</div>
-    {{#if summary.qa.completedAt}}<div class="stat-sub mt-1.5">{{ago summary.qa.completedAt}}</div>{{/if}}
+  <a href="{{#if summary.lastEvent.id}}/audit/{{summary.lastEvent.id}}{{else}}/audit{{/if}}" class="stat">
+    <div class="stat-label">Last event received</div>
+    {{#if summary.lastEvent.receivedAt}}
+    <div class="stat-value text-xl">{{ago summary.lastEvent.receivedAt}}</div>
+    <div class="stat-sub">{{summary.lastEvent.sourceSystemName}}</div>
+    {{else}}
+    <div class="stat-value text-xl text-slate-400">None yet</div>
+    <div class="stat-sub">No connected system has reported</div>
+    {{/if}}
   </a>
 </section>
 

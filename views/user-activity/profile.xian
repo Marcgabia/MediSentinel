@@ -1,59 +1,86 @@
 {{> head}}
 <div class="page-head">
   <div>
-    <a href="/user-activity" class="text-xs text-slate-500 hover:text-slate-900">← User Activity</a>
+    <a href="/user-activity?sourceSystemId={{source.id}}" class="text-xs text-slate-500 hover:text-slate-900">← Users of {{source.name}}</a>
     <h1 class="page-title mt-1">{{default identity.actorUsername userKey}}</h1>
-    <p class="page-sub">{{default identity.actorRole "No role"}} · {{source.name}}{{#if identity.actorUserId}} · <span class="mono">{{identity.actorUserId}}</span>{{/if}}</p>
+    <p class="page-sub">User of <span class="font-medium text-slate-700">{{source.name}}</span> · identity as reported by that system</p>
   </div>
   <div class="actions">
-    <a href="/audit?sourceSystemId={{source.id}}&{{#if identity.actorUserId}}actorUserId={{encode identity.actorUserId}}{{else}}username={{encode identity.actorUsername}}{{/if}}" class="btn-secondary">All events</a>
+    <a href="/audit?sourceSystemId={{source.id}}&{{#if identity.actorUserId}}actorUserId={{encode identity.actorUserId}}{{else}}username={{encode identity.actorUsername}}{{/if}}" class="btn-secondary">Open in Audit Trail</a>
   </div>
 </div>
 
-<section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-  <div class="stat"><div class="stat-label">Total</div><div class="stat-value">{{number stats.total}}</div></div>
+<section class="grid grid-cols-2 gap-3 lg:grid-cols-5">
+  <div class="stat"><div class="stat-label">Total events</div><div class="stat-value">{{number stats.total}}</div></div>
   <div class="stat"><div class="stat-label">Successful</div><div class="stat-value text-emerald-600">{{number stats.success}}</div></div>
   <div class="stat"><div class="stat-label">Failed</div><div class="stat-value {{#if stats.failed}}text-red-600{{/if}}">{{number stats.failed}}</div></div>
-  <div class="stat"><div class="stat-label">Denied</div><div class="stat-value {{#if stats.denied}}text-violet-600{{/if}}">{{number stats.denied}}</div></div>
+  <div class="stat"><div class="stat-label">Denied</div><div class="stat-value {{#if stats.denied}}text-violet-600{{/if}}">{{number stats.denied}}</div><div class="stat-sub">blocked by permissions</div></div>
+  <div class="stat"><div class="stat-label">Failed logins</div><div class="stat-value {{#if stats.failedLogins}}text-red-600{{/if}}">{{number stats.failedLogins}}</div><div class="stat-sub">in the last 15 sign-ins</div></div>
 </section>
 
 <div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
-  <div class="card xl:col-span-2">
-    <div class="card-header"><h2 class="card-title">Daily activity</h2><span class="text-xs text-slate-400">30 days · last active {{ago identity.occurredAt}}</span></div>
-    <div class="card-body h-56"><canvas data-chart="profile"></canvas></div>
-  </div>
   <div class="card">
-    <div class="card-header"><h2 class="card-title">Actions</h2></div>
-    <ul class="divide-y divide-slate-100 text-sm">{{#each actionBreakdown}}<li class="flex justify-between px-5 py-2"><span>{{action actionType}}</span><span class="font-medium text-slate-900">{{n}}</span></li>{{/each}}</ul>
+    <div class="card-header"><h2 class="card-title">Identity</h2></div>
+    <dl class="divide-y divide-slate-100 text-sm">
+      <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">System</dt><dd class="text-right font-medium text-slate-900">{{source.name}}</dd></div>
+      <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">User ID</dt><dd class="mono text-right text-slate-900">{{default identity.actorUserId "Not reported"}}</dd></div>
+      <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">Username</dt><dd class="text-right text-slate-900">{{default identity.actorUsername "Not reported"}}</dd></div>
+      <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">Current role</dt><dd class="text-right text-slate-900">{{default identity.actorRole "Not reported"}}</dd></div>
+      <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">First seen</dt><dd class="text-right text-slate-900">{{date firstSeen}}</dd></div>
+      <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">Last active</dt><dd class="text-right text-slate-900">{{ago identity.occurredAt}}</dd></div>
+    </dl>
+    {{#if roles.length}}
+    <div class="border-t border-slate-100 px-5 py-3">
+      <div class="mb-2 text-xs font-medium text-slate-500">Roles reported over time</div>
+      <ul class="space-y-1.5 text-xs">{{#each roles}}<li class="flex justify-between gap-2"><span class="font-medium text-slate-700">{{actorRole}}</span><span class="text-slate-400">{{dateOnly firstSeen}} – {{dateOnly lastSeen}} · {{n}} events</span></li>{{/each}}</ul>
+    </div>
+    {{/if}}
+  </div>
+  <div class="card xl:col-span-2">
+    <div class="card-header"><h2 class="card-title">Daily activity</h2><span class="text-xs text-slate-400">events per day · last 30 days</span></div>
+    <div class="card-body h-64"><canvas data-chart="profile"></canvas></div>
   </div>
 </div>
 
 <div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
   <div class="card xl:col-span-2">
-    <div class="card-header"><h2 class="card-title">Recent actions</h2></div>
+    <div class="card-header"><div><h2 class="card-title">Activity trail</h2><p class="mt-0.5 text-xs text-slate-500">Latest 25 actions, newest first. Open a row to see the full audit record and its integrity check.</p></div></div>
     {{#if recentActions.length}}
-    <div class="table-wrap"><table class="table"><tbody>
-      {{#each recentActions}}<tr><td class="whitespace-nowrap text-slate-500">{{date occurredAt}}</td><td><a class="link font-normal" href="/audit/{{id}}">{{action actionType}}</a><div class="cell-sub">{{entityId}}</div></td><td>{{badge outcome}}</td></tr>{{/each}}
-    </tbody></table></div>
-    {{else}}<div class="empty">None</div>{{/if}}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>When</th><th>Action</th><th>Module</th><th>Record</th><th>Outcome</th></tr></thead>
+      <tbody>
+      {{#each recentActions}}<tr>
+        <td class="whitespace-nowrap text-slate-500">{{date occurredAt}}</td>
+        <td><a class="link font-normal" href="/audit/{{id}}">{{action actionType}}</a>{{#if description}}<div class="cell-sub">{{truncate description 70}}</div>{{/if}}</td>
+        <td class="text-slate-600">{{default sourceModule "—"}}</td>
+        <td class="text-slate-600">{{#if entityId}}<span class="text-xs text-slate-400">{{entityType}}</span> <span class="mono">{{entityId}}</span>{{else}}—{{/if}}</td>
+        <td>{{badge outcome}}</td>
+      </tr>{{/each}}
+      </tbody>
+    </table></div>
+    {{else}}<div class="empty">No actions other than sign-ins</div>{{/if}}
   </div>
   <div class="space-y-5">
     <div class="card">
-      <div class="card-header"><h2 class="card-title">Logins</h2></div>
+      <div class="card-header"><h2 class="card-title">Sign-in history</h2></div>
       {{#if recentLogins.length}}
       <ul class="divide-y divide-slate-100 text-sm">{{#each recentLogins}}<li class="flex items-center justify-between gap-2 px-5 py-2.5"><div><a class="link font-normal" href="/audit/{{id}}">{{action actionType}}</a><div class="cell-sub">{{date occurredAt}}{{#if ipAddress}} · {{ipAddress}}{{/if}}</div></div>{{badge outcome}}</li>{{/each}}</ul>
-      {{else}}<div class="empty">None</div>{{/if}}
+      {{else}}<div class="empty">This system has not reported any sign-ins for this user</div>{{/if}}
     </div>
     <div class="card">
-      <div class="card-header"><h2 class="card-title">Alerts</h2></div>
+      <div class="card-header"><h2 class="card-title">Most frequent actions</h2></div>
+      <ul class="divide-y divide-slate-100 text-sm">{{#each actionBreakdown}}<li class="flex justify-between px-5 py-2"><span>{{action actionType}}</span><span class="font-medium text-slate-900">{{number n}}</span></li>{{/each}}</ul>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">Alerts about this user</h2></div>
       {{#if alerts.length}}
       <ul class="divide-y divide-slate-100 text-sm">{{#each alerts}}<li class="flex items-center justify-between gap-2 px-5 py-2.5"><a class="link font-normal" href="/alerts/{{id}}">{{title}}</a>{{badge severity}}</li>{{/each}}</ul>
-      {{else}}<div class="empty">None</div>{{/if}}
+      {{else}}<div class="empty">No alerts</div>{{/if}}
     </div>
     {{#if otherSystems.length}}
     <div class="card">
-      <div class="card-header"><h2 class="card-title">Same username elsewhere</h2></div>
-      <ul class="divide-y divide-slate-100 text-sm">{{#each otherSystems}}<li class="flex justify-between px-5 py-2.5"><a class="link font-normal" href="{{link}}">{{sourceSystemName}}</a><span class="text-slate-500">{{number total}} events</span></li>{{/each}}</ul>
+      <div class="card-header"><div><h2 class="card-title">Same username in other systems</h2><p class="mt-0.5 text-xs text-slate-500">May be a different person. Confirm before treating them as one.</p></div></div>
+      <ul class="divide-y divide-slate-100 text-sm">{{#each otherSystems}}<li class="flex justify-between px-5 py-2.5"><a class="link font-normal" href="{{link}}">{{sourceSystemName}}</a><span class="text-slate-500">{{default role "—"}} · {{number total}} events</span></li>{{/each}}</ul>
     </div>
     {{/if}}
   </div>

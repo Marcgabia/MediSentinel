@@ -1,6 +1,5 @@
 import express from 'express';
 import flash from 'connect-flash';
-import apiRoutes from './apiRoutes.js';
 import auditRoutes from './auditRoutes.js';
 import { sessionMiddleware } from '../middleware/session.js';
 import { csrfProtection } from '../middleware/requestValidation.js';
@@ -10,10 +9,6 @@ import { loginPage, login, logout, registerPage, register } from '../controllers
 
 const router = asyncRouter(express.Router());
 
-// 1. Machine-to-machine API (signed requests; raw bodies; no cookies, sessions or CSRF).
-router.use('/api/v1', apiRoutes);
-
-// 2. Dashboard (session-based).
 router.use(express.urlencoded({ extended: false, limit: '200kb' }));
 router.use(express.json({ limit: '200kb' }));
 router.use(sessionMiddleware);

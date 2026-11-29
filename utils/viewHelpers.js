@@ -21,9 +21,9 @@ const TONE_OF = {
   ACTIVE: 'green', INACTIVE: 'slate', PENDING_APPROVAL: 'amber', LOCKED: 'amber', PENDING: 'slate', RETIRED: 'slate', REVOKED: 'slate',
   RUNNING: 'blue', COMPLETED: 'green', ERROR: 'red',
   ACCEPTED: 'green', DUPLICATE: 'slate', CONFLICT: 'orange', REJECTED_VALIDATION: 'amber', REJECTED_AUTH: 'red',
-  REJECTED_FORBIDDEN: 'red', RATE_LIMITED: 'orange', HEARTBEAT: 'blue', CONNECTION_TEST_OK: 'green', CONNECTION_TEST_FAILED: 'red',
+  REJECTED_FORBIDDEN: 'red', RATE_LIMITED: 'orange', CONNECTION_TEST_OK: 'green', CONNECTION_TEST_FAILED: 'red',
   REACHABLE: 'green', NOT_CONFIGURED: 'slate', TIMEOUT: 'red', UNREACHABLE: 'red', HTTP_ERROR: 'red',
-  NOT_OBSERVED: 'slate', INVALID_ONLY: 'red',
+  NOT_OBSERVED: 'slate', INVALID_ONLY: 'red', REPORTING: 'green', QUIET: 'amber', NO_EVENTS: 'slate',
   ADDED: 'green', REMOVED: 'red', CHANGED: 'amber', UNCHANGED: 'slate',
   APPROVED: 'green', REJECTED: 'red', FAILED: 'red', NOT_REQUIRED: 'slate', FOUND: 'green', NOT_FOUND: 'amber', MULTIPLE: 'blue',
   completed: 'green', voided: 'red', cancelled: 'slate', pending: 'amber', refunded: 'violet', open: 'blue'
@@ -34,7 +34,8 @@ const LABEL_OF = {
   HEALTHY: 'Connected', STALE: 'Disconnected', NEVER_CONNECTED: 'Never connected', INTERNAL: 'Internal',
   REJECTED_VALIDATION: 'Invalid', REJECTED_AUTH: 'Auth failed', REJECTED_FORBIDDEN: 'Forbidden', RATE_LIMITED: 'Rate limited',
   CONNECTION_TEST_OK: 'Test passed', CONNECTION_TEST_FAILED: 'Test failed', NOT_OBSERVED: 'Not yet seen', INVALID_ONLY: 'Invalid only',
-  INFO: 'Info', INFORMATIONAL: 'Info', PASS: 'Pass', FAIL: 'Fail', VERIFIED: 'Verified'
+  INFO: 'Info', INFORMATIONAL: 'Info', PASS: 'Pass', FAIL: 'Fail', VERIFIED: 'Verified',
+  REPORTING: 'Reporting', QUIET: 'Quiet (24h)', NO_EVENTS: 'No events yet'
 };
 
 const ACTION_NAMES = Object.fromEntries(DEFAULT_EVENT_TYPES.map((t) => [t.code, t.name]));
@@ -82,11 +83,7 @@ export const registerHelpers = (hbs) => {
   hbs.registerHelper('padId', (prefix, id, width) => `${prefix}${String(id).padStart(Number(width) || 6, '0')}`);
   hbs.registerHelper('initials', (v) => String(v ?? '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase());
   hbs.registerHelper('can', (permission, options) => (options.data.root.permissions || []).includes(permission));
-  hbs.registerHelper('active', (path, prefix) => {
-    const p = String(path || '');
-    const on = prefix === '/qa' ? p === '/qa' || p.startsWith('/qa/runs') || p.startsWith('/qa/coverage') : p.startsWith(prefix);
-    return on ? 'nav-on' : '';
-  });
+  hbs.registerHelper('active', (path, prefix) => (String(path || '').startsWith(prefix) ? 'nav-on' : ''));
   hbs.registerHelper('selected', (a, b) => (String(a ?? '') === String(b ?? '') ? 'selected' : ''));
   hbs.registerHelper('checked', (v) => (v ? 'checked' : ''));
   hbs.registerHelper('encode', (v) => encodeURIComponent(String(v ?? '')));

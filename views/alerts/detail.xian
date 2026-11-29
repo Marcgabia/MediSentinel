@@ -6,9 +6,7 @@
     <p class="page-sub">{{alert.alertCode}} · {{alert.occurrenceCount}} events</p>
   </div>
   <div class="actions">
-    {{badge alert.severity}} {{badge alert.status}}
-    {{#if alert.cases.length}}{{#each alert.cases}}<a href="/investigations/{{id}}" class="btn-primary">View {{caseNumber}}</a>{{/each}}{{else}}{{#if (and canInvestigate isActive)}}<a href="/investigations/new?alertId={{alert.id}}" class="btn-primary">Open investigation</a>{{/if}}{{/if}}
-  </div>
+    {{badge alert.severity}} {{badge alert.status}}  </div>
 </div>
 
 <div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
@@ -39,7 +37,7 @@
           <td class="text-right">{{badge outcome}}</td>
         </tr>{{/each}}</tbody>
       </table></div>
-      {{else}}<div class="empty">{{#if (eq alert.alertType "API_AUTH_FAILURE")}}Based on rejected API requests. <a class="link" href="/integrations/logs?outcome=REJECTED_AUTH">View API logs</a>{{else}}No linked events{{/if}}</div>{{/if}}
+      {{else}}<div class="empty">No linked events</div>{{/if}}
     </div>
   </div>
 

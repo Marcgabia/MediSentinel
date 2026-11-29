@@ -3,7 +3,7 @@
 //
 // Each definition becomes a row in audit_event_types. `rules` drives:
 //   - normalization (transaction reference, customer-data masking),
-//   - QA expectations (reason, authorization, before/after values, correlation),
+//   - audit expectations (reason, authorization, before/after values, correlation),
 //   - the transaction timeline, void investigation, configuration history and dashboard groups.
 //
 // Ingestion REJECTS only structurally invalid events. Business-completeness expectations

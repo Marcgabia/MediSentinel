@@ -1,15 +1,18 @@
 import { UniqueConstraintError } from 'sequelize';
-import { sequelize, AuditLog, AuditEventType, IntegrationLog, SourceSystem } from '../models/index.js';
+import { sequelize, AuditLog, AuditEventType, SourceSystem } from '../models/index.js';
 import { validateEvent } from '../utils/eventValidator.js';
 import { normalizeEvent } from '../utils/eventNormalizer.js';
 import { computePayloadHash } from '../utils/integrityHelper.js';
 import { appendAuditRecord } from './auditIntegrityService.js';
 import { evaluateEvent } from './alertService.js';
-import { notifyPermission, notifyPermissionThrottled } from './notificationService.js';
-import { getSettingsMap } from './settingsService.js';
+import { notifyPermission } from './notificationService.js';
 
 let eventTypeCache = null;
 let eventTypeCacheAt = 0;
+// Validation limits for event timestamps.
+const MAX_FUTURE_SKEW_SECONDS = 300;
+const MAX_EVENT_AGE_DAYS = 30;
+
 export const invalidateEventTypeCache = () => { eventTypeCache = null; };
 
 export const loadEventTypes = async () => {
@@ -18,16 +21,6 @@ export const loadEventTypes = async () => {
   eventTypeCache = new Map(rows.map((r) => [r.code, r]));
   eventTypeCacheAt = Date.now();
   return eventTypeCache;
-};
-
-/** Write one row to integration_logs (never throws — logging must not break ingestion). */
-export const logIntegration = async (entry) => {
-  try {
-    return await IntegrationLog.create({ createdAt: new Date(), ...entry });
-  } catch (error) {
-    console.error('[integration-log] failed to record:', error.message);
-    return null;
-  }
 };
 
 const touchSource = async (sourceSystem, receivedAt) => {
@@ -57,47 +50,21 @@ const afterAccepted = async (auditLog) => {
  *                     auditLog?: object, errors?: object[] }>}
  */
 export const ingestEvent = async ({
-  payload, sourceSystem, credential = null, channel = 'API', context = {}, transaction: outerTransaction = null, skipIntegrationLog = false,
+  payload, sourceSystem, channel = 'INTERNAL', transaction: outerTransaction = null,
   receivedAt: receivedAtOverride = null // used only by the sample-data seeder to replay history
 }) => {
-  const startedAt = Date.now();
   const receivedAt = receivedAtOverride || new Date();
-  const settings = await getSettingsMap(['integration.timestampToleranceSeconds', 'integration.maxEventAgeDays']);
   const eventTypes = await loadEventTypes();
-
-  const baseLog = {
-    sourceSystemId: sourceSystem.id,
-    credentialId: credential?.id || null,
-    keyId: credential?.keyId || null,
-    endpoint: context.endpoint || '/api/v1/audit-events',
-    method: context.method || 'POST',
-    ipAddress: context.ipAddress || null,
-    deliveryAttempt: context.deliveryAttempt || null,
-    batchIndex: context.batchIndex ?? null,
-    eventId: typeof payload?.eventId === 'string' ? payload.eventId.slice(0, 128) : null,
-    actionCode: typeof payload?.action === 'string' ? payload.action.slice(0, 64) : null
-  };
-  const writeLog = (entry) => (skipIntegrationLog ? null : logIntegration({ ...baseLog, createdAt: receivedAt, processingMs: Date.now() - startedAt, ...entry }));
 
   // 1. Validation ------------------------------------------------------------
   const validation = validateEvent(payload, {
     eventTypes,
     sourceSystemCode: sourceSystem.systemCode,
     now: receivedAt,
-    maxFutureSkewSeconds: settings['integration.timestampToleranceSeconds'],
-    maxEventAgeDays: settings['integration.maxEventAgeDays']
+    maxFutureSkewSeconds: MAX_FUTURE_SKEW_SECONDS,
+    maxEventAgeDays: MAX_EVENT_AGE_DAYS
   });
   if (!validation.valid) {
-    await writeLog({ httpStatus: 422, outcome: 'REJECTED_VALIDATION', errorCode: validation.errors[0].code, errorDetails: validation.errors.slice(0, 25) });
-    if (!sourceSystem.isInternal) {
-      notifyPermissionThrottled(`invalid:${sourceSystem.id}`, 60 * 60 * 1000, 'integrations.view', {
-        type: 'FAILED_EVENT_VALIDATION',
-        severity: 'MEDIUM',
-        title: `Invalid event submissions from ${sourceSystem.name}`,
-        message: `Rejected event ${baseLog.eventId || '(no eventId)'}: ${validation.errors.map((e) => e.message).slice(0, 3).join(' ')}`,
-        link: `/integrations/logs?sourceSystemId=${sourceSystem.id}&outcome=REJECTED_VALIDATION`
-      }).catch(() => {});
-    }
     return { status: 'rejected', httpStatus: 422, errors: validation.errors };
   }
 
@@ -121,13 +88,6 @@ export const ingestEvent = async ({
   };
 
   const finishExisting = async (result) => {
-    await writeLog({
-      httpStatus: result.httpStatus,
-      outcome: result.status === 'duplicate' ? 'DUPLICATE' : 'CONFLICT',
-      auditLogId: result.auditLog.id,
-      errorCode: result.status === 'conflict' ? 'EVENT_ID_CONFLICT' : null,
-      errorDetails: result.errors || null
-    });
     if (result.status === 'duplicate' && !sourceSystem.isInternal) await touchSource(sourceSystem, receivedAt);
     return result;
   };
@@ -149,19 +109,12 @@ export const ingestEvent = async ({
       const existing = await checkExisting(null);
       if (existing) return finishExisting(existing);
     }
-    await writeLog({ httpStatus: 500, outcome: 'ERROR', errorCode: 'STORAGE_ERROR', errorDetails: [{ message: 'Event could not be stored. Retry later.' }] });
     throw error;
   }
 
   if (result.status !== 'accepted') return finishExisting(result);
 
   const auditLog = result.auditLog;
-  await writeLog({
-    httpStatus: 201,
-    outcome: 'ACCEPTED',
-    auditLogId: auditLog.id,
-    deliveryDelayMs: Math.max(0, receivedAt.getTime() - new Date(payload.occurredAt).getTime())
-  });
   if (!sourceSystem.isInternal) await touchSource(sourceSystem, receivedAt);
 
   // Alert evaluation reads committed data, so it runs after the surrounding transaction commits.

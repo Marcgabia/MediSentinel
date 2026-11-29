@@ -35,7 +35,6 @@ export const alertDetail = async (req, res) => {
   const canManage = hasPermission(req.user, 'alerts.manage');
   return res.render('alerts/detail', {
     title: `Alert ${alert.alertCode}`, alert, canManage,
-    canInvestigate: hasPermission(req.user, 'investigations.manage'),
     managers: canManage ? await alertManagers() : [],
     isActive: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING'].includes(alert.status)
   });

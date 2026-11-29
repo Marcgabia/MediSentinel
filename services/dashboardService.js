@@ -1,9 +1,6 @@
 import { Op } from 'sequelize';
-import { sequelize, AuditLog, Alert } from '../models/index.js';
-import { listSourcesWithHealth } from './integrationService.js';
+import { sequelize, AuditLog, Alert, SourceSystem } from '../models/index.js';
 import { alertCounts } from './alertService.js';
-import { caseCounts } from './investigationService.js';
-import { latestQaStatus } from './qaVerificationService.js';
 import { localOffset, localDateSql, ymd } from '../utils/sqlDates.js';
 import { actionLabel } from '../utils/viewHelpers.js';
 
@@ -13,7 +10,7 @@ const daysAgo = (n) => { const d = startOfToday(); d.setDate(d.getDate() - n); r
 /** Summary cards — every figure is a live database count. */
 export const dashboardSummary = async () => {
   const since24h = new Date(Date.now() - 86400000);
-  const [totalEvents, todayEvents, failedToday, activeUsersRow, sources, alerts, cases, qa] = await Promise.all([
+  const [totalEvents, todayEvents, failedToday, activeUsersRow, registeredSystems, reportingRow, alerts, deniedToday, lastEvent] = await Promise.all([
     AuditLog.count(),
     AuditLog.count({ where: { occurredAt: { [Op.gte]: startOfToday() } } }),
     AuditLog.count({ where: { occurredAt: { [Op.gte]: startOfToday() }, outcome: { [Op.in]: ['FAILURE', 'DENIED'] } } }),
@@ -21,23 +18,33 @@ export const dashboardSummary = async () => {
       "SELECT COUNT(DISTINCT sourceSystemId, COALESCE(actorUserId, actorUsername)) AS n FROM audit_logs WHERE occurredAt >= ? AND (actorUserId IS NOT NULL OR actorUsername IS NOT NULL) AND sourceSystemCode <> 'MEDISENTINEL'",
       { replacements: [since24h], type: sequelize.QueryTypes.SELECT }
     ),
-    listSourcesWithHealth({ includeInternal: false }),
+    SourceSystem.count({ where: { isInternal: false } }),
+    sequelize.query(
+      "SELECT COUNT(DISTINCT sourceSystemId) AS n FROM audit_logs WHERE occurredAt >= ? AND sourceSystemCode <> 'MEDISENTINEL'",
+      { replacements: [since24h], type: sequelize.QueryTypes.SELECT }
+    ),
     alertCounts(),
-    caseCounts(),
-    latestQaStatus()
+    // Denied actions reported by connected systems (MediSentinel's own staff are not counted).
+    AuditLog.count({ where: { occurredAt: { [Op.gte]: startOfToday() }, outcome: 'DENIED', sourceSystemCode: { [Op.ne]: 'MEDISENTINEL' } } }),
+    // Most recent event delivered by a connected system (POS, Inventory, Kiosk …).
+    AuditLog.findOne({
+      where: { sourceSystemCode: { [Op.ne]: 'MEDISENTINEL' } },
+      attributes: ['id', 'receivedAt', 'sourceSystemName'],
+      order: [['id', 'DESC']],
+      raw: true
+    })
   ]);
   return {
     totalEvents,
     todayEvents,
     failedToday,
     activeUsers: Number(activeUsersRow[0]?.n || 0),
-    connectedSystems: sources.filter((s) => s.connected).length,
-    registeredSystems: sources.length,
-    neverConnected: sources.filter((s) => s.health.status === 'NEVER_CONNECTED').length,
+    reportingSystems: Number(reportingRow[0]?.n || 0),
+    registeredSystems,
     activeAlerts: alerts.active,
     criticalAlerts: alerts.activeCritical + alerts.activeHigh,
-    pendingInvestigations: cases.pending,
-    qa
+    deniedToday,
+    lastEvent
   };
 };
 

@@ -1,9 +1,8 @@
 import { Op } from 'sequelize';
 import {
-  sequelize, AuditLog, AuditEventType, AuditEventRegistry, SourceSystem, IdentityMapping, InvestigationCaseEvent,
-  InvestigationCase, InvestigationNote, QaFinding, User
+  sequelize, AuditLog, AuditEventType, AuditEventRegistry, SourceSystem, IdentityMapping, User
 } from '../models/index.js';
-import { INTERNAL_SOURCE_CODE, POS_QA_CATEGORIES } from '../utils/auditConstants.js';
+import { INTERNAL_SOURCE_CODE } from '../utils/auditConstants.js';
 import {
   POS_EVENT_DEFINITIONS, POS_EVENT_CODES, POS_GROUPS, TRANSACTION_CODES, VOID_CODES, CUSTOMER_CODES,
   CONFIGURATION_CODES, ROUTINE_CODES, codesInGroup, rulesFor
@@ -132,29 +131,11 @@ export const getTransactionTimeline = async (ref, { sourceSystemId } = {}) => {
     analyses.push({ ...analysis, indicators: analysis.summary.hasVoidActivity ? voidIndicators(analysis, { threshold: settings.repeatedVoidThreshold }) : [] });
   }
 
-  const caseLinks = await InvestigationCaseEvent.findAll({
-    where: { auditLogId: { [Op.in]: ids } },
-    include: [{ model: InvestigationCase, as: 'case', attributes: ['id', 'caseNumber', 'title', 'status'] }]
-  });
-  const caseMap = new Map();
-  caseLinks.forEach((l) => caseMap.set(l.case.id, l.case.get({ plain: true })));
-  const cases = [...caseMap.values()];
-  if (cases.length) {
-    const notes = await InvestigationNote.findAll({
-      where: { caseId: { [Op.in]: cases.map((c) => c.id) } },
-      include: [{ model: User, as: 'author', attributes: ['fullName'] }],
-      order: [['createdAt', 'DESC']], limit: 50
-    });
-    cases.forEach((c) => { c.notes = notes.filter((n) => n.caseId === c.id).map((n) => n.get({ plain: true })); });
-  }
-
   return {
     ref: transactionRef,
     events: records.map((r) => withDisplay(r, names)),
     analyses,
-    correlated,
-    cases,
-    firstAuditLogId: records[0].id
+    correlated
   };
 };
 
@@ -175,7 +156,7 @@ export const recentTransactions = async ({ q, sourceSystemId, limit = 25 } = {})
 };
 
 // ---------------------------------------------------------------------------
-// Transaction Void Investigation
+// Voided transactions review
 // ---------------------------------------------------------------------------
 export const listVoidInvestigations = async (q = {}) => {
   const { from, to } = dateRange(q, 30);
@@ -435,9 +416,10 @@ export const posDashboard = async (q = {}) => {
   const run = (sql, extra = []) => sequelize.query(sql, { replacements: [...extra, ...repl], type: sequelize.QueryTypes.SELECT });
   const day = localDateSql('a.occurredAt');
 
-  const [totals, completed, voided, trend, voidTrend, statusChanges, byCashier, byBranch, bySource, pendingFindings] = await Promise.all([
+  const [totals, completed, voided, trend, voidTrend, statusChanges, byCashier, byBranch, bySource] = await Promise.all([
     run(`SELECT COUNT(*) AS total,
                 COALESCE(SUM(a.outcome IN ('FAILURE','DENIED')), 0) AS failed,
+                COALESCE(SUM(a.severity IN ('HIGH','CRITICAL')), 0) AS highSeverity,
                 COALESCE(SUM(a.actionType IN (?)), 0) AS configuration,
                 COALESCE(SUM(a.actionType IN (?)), 0) AS customer,
                 COALESCE(SUM(a.actionCategory = 'ADMINISTRATIVE'), 0) AS administrative
@@ -456,8 +438,7 @@ export const posDashboard = async (q = {}) => {
     ),
     run(`SELECT CONCAT(COALESCE(a.actorUsername, a.actorUserId, 'unknown'), ' · ', a.sourceSystemName) AS k, COUNT(*) AS n FROM audit_logs a WHERE ${W} GROUP BY k ORDER BY n DESC LIMIT 10`),
     run(`SELECT COALESCE(a.branchId, 'Not reported') AS k, COUNT(*) AS n FROM audit_logs a WHERE ${W} GROUP BY k ORDER BY n DESC LIMIT 10`),
-    run(`SELECT a.sourceSystemName AS k, COUNT(*) AS n FROM audit_logs a WHERE ${W} GROUP BY k ORDER BY n DESC LIMIT 10`),
-    QaFinding.count({ where: { status: { [Op.in]: ['OPEN', 'UNDER_INVESTIGATION'] }, category: { [Op.in]: POS_QA_CATEGORIES }, ...(q.sourceSystemId ? { sourceSystemId: Number(q.sourceSystemId) } : {}) } })
+    run(`SELECT a.sourceSystemName AS k, COUNT(*) AS n FROM audit_logs a WHERE ${W} GROUP BY k ORDER BY n DESC LIMIT 10`)
   ]);
 
   const days = [];
@@ -479,7 +460,7 @@ export const posDashboard = async (q = {}) => {
       customerActivities: Number(t.customer || 0),
       administrativeActivities: Number(t.administrative || 0),
       failedPosEvents: Number(t.failed || 0),
-      pendingFindings
+      highSeverityEvents: Number(t.highSeverity || 0)
     },
     charts: {
       posTrend: fill(trend),

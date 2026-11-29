@@ -2,83 +2,90 @@
 <div class="page-head">
   <div>
     <h1 class="page-title">Cross-System Activity</h1>
-    <p class="page-sub">{{number pagination.total}} event(s) across integrated systems · linked by correlation ID, transaction reference and verified identities</p>
+    <p class="page-sub">See everything one person or one transaction did across all connected systems (for example POS and Inventory) on a single timeline.</p>
   </div>
-  <div class="actions">{{#if canManageIdentities}}<a href="/audit/identities" class="btn-secondary">Identity mappings</a>{{/if}}</div>
+  <div class="actions">{{#if canManageIdentities}}<a href="/audit/identities" class="btn-secondary">Link user accounts</a>{{/if}}</div>
 </div>
 {{> audit-tabs}}
 
 <form method="GET" action="/audit/cross-system" class="card no-print">
-  <div class="grid grid-cols-1 gap-3 p-4 md:grid-cols-3 xl:grid-cols-6">
-    <div><label class="label">Person (verified identity)</label>
-      <input class="input mono" name="person" value="{{filters.person}}" list="person-keys" placeholder="Shared ID or mapped person" />
+  <div class="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+    <div><label class="label">Person</label>
+      <input class="input" name="person" value="{{filters.person}}" list="person-keys" placeholder="Employee ID, e.g. EMP-0012" />
       <datalist id="person-keys">{{#each personKeys}}<option value="{{personKey}}">{{default displayName personKey}}</option>{{/each}}</datalist></div>
     <div><label class="label">System</label><select class="input" name="sourceSystemId"><option value="">All systems</option>{{#each options.sources}}<option value="{{id}}" {{selected id ../filters.sourceSystemId}}>{{name}}</option>{{/each}}</select></div>
-    <div><label class="label">User ID (on that system)</label><input class="input mono" name="userId" value="{{filters.userId}}" /></div>
-    <div><label class="label">Username (exact)</label><input class="input" name="username" value="{{filters.username}}" /></div>
-    <div><label class="label">Transaction reference</label><input class="input mono" name="transactionRef" value="{{filters.transactionRef}}" /></div>
-    <div><label class="label">Branch</label><select class="input" name="branchId"><option value="">All</option>{{#each options.branches}}<option value="{{this}}" {{selected this ../filters.branchId}}>{{this}}</option>{{/each}}</select></div>
-    <div><label class="label">Activity type</label><select class="input" name="activity"><option value="">All</option>
-      <optgroup label="Activity groups">{{#each options.groups}}<option value="{{code}}" {{selected code ../filters.activity}}>{{label}}</option>{{/each}}</optgroup>
-      <optgroup label="Single event">{{#each options.eventTypes}}<option value="{{code}}" {{selected code ../filters.activity}}>{{name}}</option>{{/each}}</optgroup>
-    </select></div>
-    <div><label class="label">Correlation ID</label><input class="input mono" name="correlationId" value="{{filters.correlationId}}" /></div>
     <div><label class="label">From</label><input class="input" type="date" name="from" value="{{filters.from}}" /></div>
     <div><label class="label">To</label><input class="input" type="date" name="to" value="{{filters.to}}" /></div>
-    <div class="flex items-end pb-2"><label class="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" name="hideRoutine" value="true" class="check" {{checked filters.hideRoutine}} /> Hide routine access</label></div>
-    <div class="flex items-end gap-2"><button class="btn-primary" type="submit">Search</button>{{#if hasFilters}}<a class="btn-ghost" href="/audit/cross-system">Clear</a>{{/if}}</div>
+    <div class="flex items-end gap-2">
+      <button class="btn-primary" type="submit">Search</button>
+      <button class="btn-ghost" type="button" data-toggle="more-filters">More filters</button>
+    </div>
   </div>
+  <div id="more-filters" class="{{#unless (or filters.userId filters.username filters.transactionRef filters.branchId filters.activity filters.correlationId filters.hideRoutine)}}hidden{{/unless}} divider grid grid-cols-1 gap-3 p-4 md:grid-cols-3 xl:grid-cols-4">
+    <div><label class="label">Username</label><input class="input" name="username" value="{{filters.username}}" placeholder="Exact login name" /></div>
+    <div><label class="label">User ID</label><input class="input mono" name="userId" value="{{filters.userId}}" placeholder="ID on the selected system" /></div>
+    <div><label class="label">Transaction number</label><input class="input mono" name="transactionRef" value="{{filters.transactionRef}}" placeholder="e.g. SALE-10234" /></div>
+    <div><label class="label">Activity</label><select class="input" name="activity"><option value="">Any activity</option>
+      <optgroup label="Groups">{{#each options.groups}}<option value="{{code}}" {{selected code ../filters.activity}}>{{label}}</option>{{/each}}</optgroup>
+      <optgroup label="Specific event">{{#each options.eventTypes}}<option value="{{code}}" {{selected code ../filters.activity}}>{{name}}</option>{{/each}}</optgroup>
+    </select></div>
+    <div><label class="label">Branch</label><select class="input" name="branchId"><option value="">All branches</option>{{#each options.branches}}<option value="{{this}}" {{selected this ../filters.branchId}}>{{this}}</option>{{/each}}</select></div>
+    <div><label class="label">Session ID</label><input class="input mono" name="correlationId" value="{{filters.correlationId}}" placeholder="Groups events from one session" /></div>
+    <div class="flex items-end pb-2"><label class="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" name="hideRoutine" value="true" class="check" {{checked filters.hideRoutine}} /> Hide lookups and report views</label></div>
+  </div>
+  {{#if hasFilters}}<div class="divider px-4 py-2 text-xs"><a class="link" href="/audit/cross-system">Clear filters</a></div>{{/if}}
 </form>
 
 {{#if sharedUsernames.length}}
 <div class="notice border-amber-200 bg-amber-50 text-amber-900">
-  The username{{#if (gt sharedUsernames.length 1)}}s{{/if}} <strong>{{#each sharedUsernames}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</strong> exist on more than one system. They are shown as <strong>separate identities</strong>: matching usernames are never assumed to be the same person. Link accounts only through a verified shared user ID or an identity mapping.
+  The username{{#if (gt sharedUsernames.length 1)}}s{{/if}} <strong>{{#each sharedUsernames}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</strong> exist on more than one system. They are shown as <strong>separate identities</strong> because the same name does not always mean the same person.{{#if canManageIdentities}} If they are the same person, <a class="link" href="/audit/identities">link the accounts</a>.{{/if}}
 </div>
 {{/if}}
 
 <div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
   <div class="card xl:col-span-2">
-    <div class="card-header"><h2 class="card-title">Matching identities</h2><span class="text-xs text-slate-400">per system</span></div>
+    <div class="card-header"><h2 class="card-title">Accounts found</h2><span class="text-xs text-slate-400">click a User ID to see only that account</span></div>
     {{#if identities.length}}
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>System</th><th>User ID</th><th>Username</th><th>Linked person</th><th>Events</th></tr></thead>
+      <thead><tr><th>System</th><th>User ID</th><th>Username</th><th>Same person as</th><th>Events</th></tr></thead>
       <tbody>{{#each identities}}<tr>
         <td class="text-slate-600">{{sourceSystemName}}</td>
         <td class="mono">{{#if actorUserId}}<a class="link" href="/audit/cross-system?sourceSystemId={{sourceSystemId}}&userId={{encode actorUserId}}">{{actorUserId}}</a>{{else}}<span class="text-slate-400">—</span>{{/if}}</td>
         <td>{{default actorUsername "—"}}</td>
-        <td>{{#if mapping}}<a class="link mono" href="/audit/cross-system?person={{encode mapping.personKey}}">{{mapping.personKey}}</a>{{else}}{{#if sharedUserId}}<a class="link mono" href="/audit/cross-system?person={{encode sharedUserId}}">{{sharedUserId}}</a> <span class="text-xs text-slate-400">shared ID</span>{{else}}<span class="text-xs text-slate-400">not linked</span>{{#if (and @root.canManageIdentities actorUserId)}} · <a class="link text-xs" href="/audit/identities?sourceSystemId={{sourceSystemId}}&actorUserId={{encode actorUserId}}">link</a>{{/if}}{{/if}}{{/if}}</td>
+        <td>{{#if mapping}}<a class="link mono" href="/audit/cross-system?person={{encode mapping.personKey}}">{{mapping.personKey}}</a>{{else}}{{#if sharedUserId}}<a class="link mono" href="/audit/cross-system?person={{encode sharedUserId}}">{{sharedUserId}}</a>{{else}}<span class="text-xs text-slate-400">not linked</span>{{#if (and @root.canManageIdentities actorUserId)}} · <a class="link text-xs" href="/audit/identities?sourceSystemId={{sourceSystemId}}&actorUserId={{encode actorUserId}}">link now</a>{{/if}}{{/if}}{{/if}}</td>
         <td>{{number events}}</td>
       </tr>{{/each}}</tbody>
     </table></div>
-    {{else}}<div class="empty">No identities match</div>{{/if}}
+    {{else}}<div class="empty">No accounts match your search</div>{{/if}}
   </div>
   <div class="card">
-    <div class="card-header"><h2 class="card-title">Correlated across systems</h2></div>
+    <div class="card-header"><h2 class="card-title">Sessions spanning systems</h2></div>
+    <p class="px-5 pt-3 text-xs text-slate-500">Work that started on one system and continued on another. Click one to see all its steps.</p>
     {{#if crossCorrelations.length}}
     <ul class="divide-y divide-slate-100 text-sm">{{#each crossCorrelations}}<li class="px-5 py-2.5">
       <a class="link mono" href="/audit/cross-system?correlationId={{encode correlationId}}">{{correlationId}}</a>
       <div class="text-xs text-slate-500">{{events}} events · {{sourceNames}}</div>
     </li>{{/each}}</ul>
-    {{else}}<div class="empty">No correlation ID on this page spans more than one system</div>{{/if}}
+    {{else}}<div class="empty">None on this page</div>{{/if}}
   </div>
 </div>
 
 <div class="card">
+  <div class="card-header"><h2 class="card-title">Activity timeline</h2><span class="text-xs text-slate-400">{{number pagination.total}} event(s)</span></div>
   {{#if rows.length}}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Time</th><th>System</th><th>Event</th><th>User</th><th>Branch</th><th>Reference</th><th>Correlation</th><th>Outcome</th></tr></thead>
+    <thead><tr><th>When</th><th>System</th><th>What happened</th><th>Who</th><th>Branch</th><th>Record</th><th>Result</th></tr></thead>
     <tbody>{{#each rows}}<tr>
       <td class="whitespace-nowrap text-slate-500">{{dateTime occurredAt}}</td>
       <td><div>{{sourceSystemName}}</div><div class="cell-sub">{{sourceModule}}</div></td>
-      <td><a href="/audit/{{id}}" class="cell-main hover:text-emerald-700">{{action actionType}}</a><div class="cell-sub mono">{{eventId}}</div></td>
+      <td><a href="/audit/{{id}}" class="cell-main hover:text-emerald-700">{{action actionType}}</a>{{#if correlationId}}<div class="cell-sub">Session <a class="link mono" href="/audit/cross-system?correlationId={{encode correlationId}}">{{truncate correlationId 24}}</a></div>{{/if}}</td>
       <td><div>{{default actorUsername (default actorUserId "—")}}</div><div class="cell-sub mono">{{actorUserId}}{{#if sharedUserId}} · {{sharedUserId}}{{/if}}</div></td>
       <td class="mono text-xs">{{default branchId "—"}}</td>
       <td class="mono text-xs">{{#if transactionRef}}{{#if (can "transactions.view")}}<a class="link" href="/audit/transactions/{{encode transactionRef}}?sourceSystemId={{sourceSystemId}}">{{transactionRef}}</a>{{else}}{{transactionRef}}{{/if}}{{else}}{{#if entityId}}{{entityType}} {{entityId}}{{else}}—{{/if}}{{/if}}</td>
-      <td class="mono text-xs">{{#if correlationId}}<a class="link" href="/audit/cross-system?correlationId={{encode correlationId}}">{{truncate correlationId 24}}</a>{{else}}—{{/if}}</td>
       <td>{{badge outcome}}</td>
     </tr>{{/each}}</tbody>
   </table></div>
   {{> pagination}}
-  {{else}}<div class="empty">{{#if hasFilters}}No activity matches these filters{{else}}No activity from connected systems yet{{/if}}</div>{{/if}}
+  {{else}}<div class="empty">{{#if hasFilters}}No activity matches these filters. Try a wider date range or fewer filters.{{else}}No activity from connected systems yet{{/if}}</div>{{/if}}
 </div>
 {{> footer}}

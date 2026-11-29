@@ -44,6 +44,48 @@ export const listActors = async (filters, { limit, offset }) => {
   };
 };
 
+/**
+ * One row per connected system (POS, Inventory, Kiosk …): how many of its users were active and
+ * how much they did. Systems that have never reported still appear, with zero counts.
+ */
+export const connectedSystemsActivity = async () => {
+  const since7 = new Date(Date.now() - 7 * 86400000);
+  const since24 = new Date(Date.now() - 86400000);
+  const [sources, stats] = await Promise.all([
+    SourceSystem.findAll({
+      where: { isInternal: false, status: { [Op.ne]: 'RETIRED' } },
+      attributes: ['id', 'name', 'systemCode', 'status', 'environment', 'lastEventReceivedAt'],
+      order: [['name', 'ASC']], raw: true
+    }),
+    q(`SELECT sourceSystemId,
+              COUNT(DISTINCT CASE WHEN occurredAt >= ? THEN ${ACTOR_KEY} END) AS users24h,
+              SUM(occurredAt >= ?) AS events24h,
+              SUM(occurredAt >= ? AND actionType = 'LOGIN_FAILED') AS failedLogins7d,
+              SUM(occurredAt >= ? AND (outcome = 'DENIED' OR actionType = 'ACCESS_DENIED')) AS denied7d,
+              COUNT(DISTINCT ${ACTOR_KEY}) AS users7d
+         FROM audit_logs WHERE sourceSystemCode <> 'MEDISENTINEL' AND occurredAt >= ?
+        GROUP BY sourceSystemId`, [since24, since24, since7, since7, since7])
+  ]);
+  const bySource = new Map(stats.map((s) => [s.sourceSystemId, s]));
+  return sources.map((s) => {
+    const r = bySource.get(s.id) || {};
+    const last = s.lastEventReceivedAt ? new Date(s.lastEventReceivedAt) : null;
+    return {
+      ...s,
+      feed: !last ? 'NO_EVENTS' : (last >= since24 ? 'REPORTING' : 'QUIET'),
+      users24h: Number(r.users24h || 0),
+      events24h: Number(r.events24h || 0),
+      failedLogins7d: Number(r.failedLogins7d || 0),
+      denied7d: Number(r.denied7d || 0),
+      users7d: Number(r.users7d || 0)
+    };
+  });
+};
+
+// User Activity is about the users of the connected systems. MediSentinel's own staff events
+// (sign-ins, pages they were not allowed to open …) stay in the Audit Trail under 'MediSentinel'.
+const EXTERNAL_ONLY = { sourceSystemCode: { [Op.ne]: 'MEDISENTINEL' } };
+
 export const monitoringOverview = async () => {
   const since7 = new Date(Date.now() - 7 * 86400000);
   const since24 = new Date(Date.now() - 86400000);
@@ -51,15 +93,15 @@ export const monitoringOverview = async () => {
   const [failedLogins, denied, roleChanges, repeatedSensitive] = await Promise.all([
     q(`SELECT sourceSystemId, MAX(sourceSystemName) AS sourceSystemName, ${ACTOR_KEY} AS userKey, MAX(actorUsername) AS username,
               COUNT(*) AS n, MAX(occurredAt) AS last
-         FROM audit_logs WHERE actionType = 'LOGIN_FAILED' AND occurredAt >= ?
+         FROM audit_logs WHERE actionType = 'LOGIN_FAILED' AND occurredAt >= ? AND sourceSystemCode <> 'MEDISENTINEL'
         GROUP BY sourceSystemId, ${ACTOR_KEY} ORDER BY n DESC LIMIT 8`, [since7]),
     AuditLog.findAll({
-      where: { occurredAt: { [Op.gte]: since7 }, [Op.or]: [{ actionType: 'ACCESS_DENIED' }, { outcome: 'DENIED' }] },
+      where: { ...EXTERNAL_ONLY, occurredAt: { [Op.gte]: since7 }, [Op.or]: [{ actionType: 'ACCESS_DENIED' }, { outcome: 'DENIED' }] },
       attributes: ['id', 'sourceSystemId', 'sourceSystemName', 'actorUsername', 'actorUserId', 'actionType', 'entityType', 'entityId', 'description', 'occurredAt'],
       order: [['occurredAt', 'DESC']], limit: 8, raw: true
     }),
     AuditLog.findAll({
-      where: { actionType: { [Op.in]: ['ROLE_CHANGED', 'PERMISSION_CHANGED'] } },
+      where: { ...EXTERNAL_ONLY, actionType: { [Op.in]: ['ROLE_CHANGED', 'PERMISSION_CHANGED'] } },
       attributes: ['id', 'sourceSystemId', 'sourceSystemName', 'actorUsername', 'actorUserId', 'actionType', 'entityType', 'entityId', 'description', 'occurredAt'],
       order: [['occurredAt', 'DESC']], limit: 8, raw: true
     }),
@@ -85,7 +127,7 @@ export const userProfile = async (sourceSystemId, userKey) => {
   if (!total) return null;
 
   const loginActions = ['LOGIN_SUCCESS', 'LOGIN_FAILED', 'LOGOUT', 'PASSWORD_CHANGED'];
-  const [outcomes, identity, roles, recentLogins, recentActions, actionBreakdown, daily] = await Promise.all([
+  const [outcomes, identity, roles, recentLogins, recentActions, actionBreakdown, daily, firstSeen] = await Promise.all([
     AuditLog.findAll({ where, attributes: ['outcome', [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['outcome'], raw: true }),
     AuditLog.findOne({ where, attributes: ['actorUserId', 'actorUsername', 'actorRole', 'occurredAt'], order: [['occurredAt', 'DESC']], raw: true }),
     AuditLog.findAll({ where: { ...where, actorRole: { [Op.ne]: null } }, attributes: ['actorRole', [sequelize.fn('MIN', sequelize.col('occurredAt')), 'firstSeen'], [sequelize.fn('MAX', sequelize.col('occurredAt')), 'lastSeen'], [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['actorRole'], order: [[sequelize.literal('lastSeen'), 'DESC']], raw: true }),
@@ -94,7 +136,8 @@ export const userProfile = async (sourceSystemId, userKey) => {
     AuditLog.findAll({ where, attributes: ['actionType', [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['actionType'], order: [[sequelize.literal('n'), 'DESC']], limit: 12, raw: true }),
     q(`SELECT ${localDateSql('occurredAt')} AS k, COUNT(*) AS n FROM audit_logs
         WHERE sourceSystemId = ? AND (actorUserId = ? OR (actorUserId IS NULL AND actorUsername = ?)) AND occurredAt >= ? GROUP BY k`,
-    [Number(sourceSystemId), userKey, userKey, new Date(Date.now() - 30 * 86400000)])
+    [Number(sourceSystemId), userKey, userKey, new Date(Date.now() - 30 * 86400000)]),
+    AuditLog.min('occurredAt', { where })
   ]);
   const outcomeMap = Object.fromEntries(outcomes.map((o) => [o.outcome, Number(o.n)]));
   const username = identity.actorUsername;
@@ -120,6 +163,7 @@ export const userProfile = async (sourceSystemId, userKey) => {
     source,
     userKey,
     identity,
+    firstSeen,
     stats: { total, success: outcomeMap.SUCCESS || 0, failed: outcomeMap.FAILURE || 0, denied: outcomeMap.DENIED || 0, failedLogins: recentLogins.filter((l) => l.actionType === 'LOGIN_FAILED').length },
     roles: roles.map((r) => ({ ...r, n: Number(r.n) })),
     recentLogins,

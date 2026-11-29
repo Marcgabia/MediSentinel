@@ -1,5 +1,5 @@
 // Central catalogue of enumerations, permissions, and reference data used across MediSentinel.
-import { POS_EVENT_DEFINITIONS, GENERIC_RULE_OVERRIDES, POS_REGISTRY_TEMPLATE } from './posEventCatalog.js';
+import { POS_EVENT_DEFINITIONS, GENERIC_RULE_OVERRIDES } from './posEventCatalog.js';
 
 export const INTERNAL_SOURCE_CODE = 'MEDISENTINEL';
 
@@ -20,47 +20,9 @@ export const INGESTION_CHANNELS = ['API', 'BATCH', 'INTERNAL'];
 export const SOURCE_SYSTEM_STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED', 'RETIRED'];
 export const SOURCE_ENVIRONMENTS = ['PRODUCTION', 'STAGING', 'TEST', 'DEVELOPMENT'];
 
-// Health is always derived from real communication, never assigned manually.
-export const HEALTH_STATUSES = ['HEALTHY', 'DEGRADED', 'STALE', 'NEVER_CONNECTED', 'SUSPENDED'];
-
-export const INTEGRATION_LOG_OUTCOMES = [
-  'ACCEPTED', 'DUPLICATE', 'CONFLICT', 'REJECTED_VALIDATION', 'REJECTED_AUTH',
-  'REJECTED_FORBIDDEN', 'RATE_LIMITED', 'ERROR', 'HEARTBEAT', 'CONNECTION_TEST_OK', 'CONNECTION_TEST_FAILED'
-];
-
 export const ALERT_SEVERITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 export const ALERT_STATUSES = ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RESOLVED', 'DISMISSED'];
 export const ALERT_ACTIVE_STATUSES = ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING'];
-
-export const CASE_STATUSES = ['OPEN', 'UNDER_INVESTIGATION', 'PENDING_REVIEW', 'RESOLVED', 'CLOSED'];
-export const CASE_ACTIVE_STATUSES = ['OPEN', 'UNDER_INVESTIGATION', 'PENDING_REVIEW'];
-export const CASE_TRANSITIONS = {
-  OPEN: ['UNDER_INVESTIGATION', 'PENDING_REVIEW', 'CLOSED'],
-  UNDER_INVESTIGATION: ['PENDING_REVIEW', 'OPEN', 'RESOLVED'],
-  PENDING_REVIEW: ['UNDER_INVESTIGATION', 'RESOLVED'],
-  RESOLVED: ['CLOSED', 'UNDER_INVESTIGATION'],
-  CLOSED: ['UNDER_INVESTIGATION']
-};
-export const CASE_NOTE_TYPES = ['NOTE', 'STATUS_CHANGE', 'ASSIGNMENT', 'FINDING', 'EVIDENCE', 'RESOLUTION', 'SYSTEM'];
-
-export const QA_STATUSES = ['PASS', 'FAIL', 'WARNING', 'NOT_TESTED'];
-export const QA_CATEGORIES = [
-  'EVENT_VALIDATION', 'AUDIT_INTEGRITY', 'EVENT_COVERAGE', 'INTEGRATION_QUALITY',
-  'POS_EVENT_VALIDATION', 'TRANSACTION_CONSISTENCY', 'CONFIGURATION_AUDIT', 'CROSS_SYSTEM_CONSISTENCY'
-];
-export const QA_CATEGORY_LABELS = {
-  EVENT_VALIDATION: 'Audit Event Validation',
-  AUDIT_INTEGRITY: 'Audit Integrity Verification',
-  EVENT_COVERAGE: 'Event Coverage Monitoring',
-  INTEGRATION_QUALITY: 'API & Integration Quality',
-  POS_EVENT_VALIDATION: 'POS Event Validation',
-  TRANSACTION_CONSISTENCY: 'Transaction Audit Consistency',
-  CONFIGURATION_AUDIT: 'Configuration Audit Verification',
-  CROSS_SYSTEM_CONSISTENCY: 'Cross-System Consistency'
-};
-export const POS_QA_CATEGORIES = ['POS_EVENT_VALIDATION', 'TRANSACTION_CONSISTENCY', 'CONFIGURATION_AUDIT', 'CROSS_SYSTEM_CONSISTENCY'];
-export const FINDING_SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFORMATIONAL'];
-export const FINDING_STATUSES = ['OPEN', 'UNDER_INVESTIGATION', 'RESOLVED', 'VERIFIED'];
 
 export const NOTIFICATION_TYPES = {
   CRITICAL_AUDIT_ALERT: 'Critical Audit Alert',
@@ -68,9 +30,7 @@ export const NOTIFICATION_TYPES = {
   FAILED_INTEGRATION: 'Failed Integration',
   FAILED_EVENT_VALIDATION: 'Failed Event Validation',
   INTEGRITY_FAILURE: 'Integrity Verification Failure',
-  UNRESOLVED_QA_FINDING: 'Unresolved QA Finding',
   REPEATED_AUTH_FAILURE: 'Repeated Authentication Failure',
-  INVESTIGATION_ASSIGNMENT: 'New Investigation Assignment',
   ACCOUNT_REQUEST: 'Account Awaiting Approval'
 };
 
@@ -81,22 +41,13 @@ export const PERMISSIONS = {
   'dashboard.view': 'View dashboard',
   'audit.view': 'View audit records',
   'audit.export': 'Export audit records',
-  'transactions.view': 'View transaction audit timelines and void investigations',
+  'transactions.view': 'View transaction audit timelines and voided transactions',
   'activity.view': 'View user activity monitoring',
-  'integrations.view': 'View integrations & monitoring',
-  'integrations.manage': 'Register and manage source systems',
-  'credentials.manage': 'Issue and revoke integration credentials',
   'alerts.view': 'View suspicious activity alerts',
   'alerts.manage': 'Acknowledge, assign, annotate and resolve alerts',
   'alertRules.manage': 'Configure alert detection rules',
-  'investigations.view': 'View assigned investigations',
-  'investigations.viewAll': 'View all investigations',
-  'investigations.manage': 'Create and update investigation cases',
   'reports.view': 'Generate audit reports',
   'reports.export': 'Export reports to CSV',
-  'qa.view': 'View QA dashboard, runs and findings',
-  'qa.run': 'Execute QA verification runs',
-  'qa.manage': 'Manage QA findings and event registry',
   'notifications.view': 'View notifications',
   'users.manage': 'Manage internal users and roles',
   'settings.manage': 'Modify system settings and event types'
@@ -106,26 +57,26 @@ export const ROLE_DEFINITIONS = [
   {
     code: 'SYSTEM_ADMIN',
     name: 'System Administrator',
-    description: 'Manages MediSentinel, integrations, credentials, rules, users and QA settings.',
+    description: 'Manages MediSentinel, alert rules, users and settings.',
     canAccessDashboard: true,
     permissions: Object.keys(PERMISSIONS)
   },
   {
     code: 'AUDITOR',
     name: 'Auditor',
-    description: 'Read-only access to audit records, comparisons, reports and QA results.',
+    description: 'Read-only access to audit records, comparisons and reports.',
     canAccessDashboard: true,
-    permissions: ['dashboard.view', 'audit.view', 'audit.export', 'transactions.view', 'activity.view', 'integrations.view',
-      'alerts.view', 'investigations.view', 'investigations.viewAll', 'reports.view', 'reports.export',
-      'qa.view', 'notifications.view']
+    permissions: ['dashboard.view', 'audit.view', 'audit.export', 'transactions.view', 'activity.view',
+      'alerts.view', 'reports.view', 'reports.export', 'notifications.view']
   },
   {
+    // Code kept as INVESTIGATOR so existing accounts keep their role.
     code: 'INVESTIGATOR',
-    name: 'Investigator',
-    description: 'Reviews suspicious activity and manages assigned investigation cases.',
+    name: 'Alert Reviewer',
+    description: 'Reviews the audit trail and handles suspicious activity alerts.',
     canAccessDashboard: true,
     permissions: ['dashboard.view', 'audit.view', 'transactions.view', 'activity.view', 'alerts.view', 'alerts.manage',
-      'investigations.view', 'investigations.manage', 'notifications.view']
+      'notifications.view']
   },
   {
     code: 'VIEWER',
@@ -133,13 +84,6 @@ export const ROLE_DEFINITIONS = [
     description: 'Views authorised dashboards and audit records. Cannot modify anything.',
     canAccessDashboard: true,
     permissions: ['dashboard.view', 'audit.view', 'notifications.view']
-  },
-  {
-    code: 'INTEGRATION_SERVICE',
-    name: 'Integration Service Account',
-    description: 'Machine identity for source systems. Submits events through the signed API only; cannot sign in to the dashboard.',
-    canAccessDashboard: false,
-    permissions: []
   }
 ];
 
@@ -197,12 +141,6 @@ export const DEFAULT_EVENT_TYPES = [
   t('CREDENTIAL_REVOKED', 'Integration Credential Revoked', 'SYSTEM', { entity: true, sensitive: true, severity: 'LOW' }),
   t('ALERT_UPDATED', 'Alert Updated', 'SYSTEM', { entity: true }),
   t('ALERT_RULE_CHANGED', 'Alert Rule Changed', 'SYSTEM', { entity: true, changes: true, sensitive: true }),
-  t('CASE_CREATED', 'Investigation Case Created', 'SYSTEM', { entity: true }),
-  t('CASE_UPDATED', 'Investigation Case Updated', 'SYSTEM', { entity: true }),
-  t('CASE_ASSIGNED', 'Investigation Case Assigned', 'SYSTEM', { entity: true, changes: true }),
-  t('CASE_STATUS_CHANGED', 'Investigation Status Changed', 'SYSTEM', { entity: true, changes: true }),
-  t('QA_VERIFICATION_RUN', 'QA Verification Executed', 'SYSTEM', { entity: true }),
-  t('QA_FINDING_UPDATED', 'QA Finding Updated', 'SYSTEM', { entity: true, changes: true }),
   t('EVENT_REGISTRY_CHANGED', 'Event Registry Changed', 'SYSTEM', { entity: true }),
   t('IDENTITY_MAPPING_CHANGED', 'Cross-System Identity Mapping Changed', 'SYSTEM', { entity: true, sensitive: true }),
   // Pharmacy application activities (POS Audit Event Registry — see utils/posEventCatalog.js).
@@ -211,36 +149,11 @@ export const DEFAULT_EVENT_TYPES = [
 ];
 
 // ---------------------------------------------------------------------------
-// Expected event coverage for the two primary integrations (monitoring config only)
-// ---------------------------------------------------------------------------
-export const DEFAULT_SOURCE_SYSTEMS = [
-  {
-    systemCode: 'PHARMACORE_POS',
-    name: 'PharmaCore POS',
-    description: 'Pharmacy point-of-sale system. Submits customer, store configuration, branch, product, transaction, void authorization, report and price-check events.',
-    environment: 'PRODUCTION',
-    expectedEvents: POS_REGISTRY_TEMPLATE
-  },
-  {
-    systemCode: 'PHARMA_INVENTORY',
-    name: 'Pharmacy Inventory Management System',
-    description: 'Inventory and stock management system. Submits stock movements, adjustments and authentication events.',
-    environment: 'PRODUCTION',
-    expectedEvents: [
-      ['LOGIN_SUCCESS', 'Authentication'], ['STOCK_IN', 'Stock'], ['STOCK_OUT', 'Stock'],
-      ['INVENTORY_ADJUSTMENT', 'Stock'], ['INVENTORY_UPDATED', 'Inventory'], ['REPORT_EXPORTED', 'Reports'],
-      ['LOGOUT', 'Authentication']
-    ]
-  }
-];
-
-// ---------------------------------------------------------------------------
 // Alert rule presets. Every rule uses the same generic engine (see utils/alertRuleEngine.js).
 // ---------------------------------------------------------------------------
 export const ALERT_RULE_TYPES = {
   EVENT_THRESHOLD: 'Event count threshold',
-  OFF_HOURS: 'Activity outside business hours',
-  API_AUTH_FAILURE: 'Repeated failed API authentication'
+  OFF_HOURS: 'Activity outside business hours'
 };
 
 export const DEFAULT_ALERT_RULES = [
@@ -295,11 +208,6 @@ export const DEFAULT_ALERT_RULES = [
     code: 'CRITICAL_EVENT', name: 'Critical severity event reported', ruleType: 'EVENT_THRESHOLD',
     description: 'A source system reported an event with CRITICAL severity.',
     threshold: 1, windowMinutes: 1, severity: 'CRITICAL', params: { minSeverity: 'CRITICAL', groupBy: 'event' }
-  },
-  {
-    code: 'API_AUTH_FAILURE', name: 'Repeated failed API authentication', ruleType: 'API_AUTH_FAILURE',
-    description: 'Repeated signature or credential failures against the ingestion API from the same key or address.',
-    threshold: 5, windowMinutes: 10, severity: 'HIGH', params: {}
   }
 ];
 
@@ -307,16 +215,6 @@ export const DEFAULT_ALERT_RULES = [
 // Configurable system settings
 // ---------------------------------------------------------------------------
 export const DEFAULT_SETTINGS = [
-  { key: 'integration.staleAfterMinutes', value: 30, valueType: 'number', category: 'Integration', label: 'Mark disconnected after (minutes)' },
-  { key: 'integration.degradedErrorRate', value: 25, valueType: 'number', category: 'Integration', label: 'Mark degraded above error rate (%)' },
-  { key: 'integration.timestampToleranceSeconds', value: 300, valueType: 'number', category: 'Integration', label: 'Allowed clock difference (seconds)' },
-  { key: 'integration.maxBatchSize', value: 100, valueType: 'number', category: 'Integration', label: 'Max events per batch' },
-  { key: 'integration.maxEventAgeDays', value: 30, valueType: 'number', category: 'Integration', label: 'Reject events older than (days)' },
-  { key: 'integration.connectionTestTimeoutMs', value: 5000, valueType: 'number', category: 'Integration', label: 'Connection test timeout (ms)' },
-  { key: 'qa.scheduleIntervalMinutes', value: 60, valueType: 'number', category: 'Quality Assurance', label: 'Run QA every (minutes, 0 = off)' },
-  { key: 'qa.maxDeliveryDelaySeconds', value: 300, valueType: 'number', category: 'Quality Assurance', label: 'Max delivery delay (seconds)' },
-  { key: 'qa.lookbackDays', value: 7, valueType: 'number', category: 'Quality Assurance', label: 'Look back (days)' },
-  { key: 'qa.invalidRateWarningPercent', value: 5, valueType: 'number', category: 'Quality Assurance', label: 'Warn above invalid rate (%)' },
   { key: 'security.sessionIdleMinutes', value: 30, valueType: 'number', category: 'Security', label: 'Sign out after inactivity (minutes)' },
   { key: 'security.maxFailedLogins', value: 5, valueType: 'number', category: 'Security', label: 'Lock after failed logins' },
   { key: 'security.lockoutMinutes', value: 15, valueType: 'number', category: 'Security', label: 'Lock duration (minutes)' },

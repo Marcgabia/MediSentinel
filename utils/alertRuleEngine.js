@@ -22,7 +22,7 @@ export const isOutsideBusinessHours = (date, { startHour = 7, endHour = 21, time
 
 /** Does a stored audit event match the selection criteria of a rule? */
 export const eventMatchesRule = (rule, event) => {
-  if (!rule || !rule.isEnabled || rule.ruleType === 'API_AUTH_FAILURE') return false;
+  if (!rule || !rule.isEnabled) return false;
   const p = rule.params || {};
   const checks = [];
   if (Array.isArray(p.actions) && p.actions.length) checks.push(p.actions.includes(event.actionType));

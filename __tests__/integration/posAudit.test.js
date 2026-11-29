@@ -1,18 +1,16 @@
 // Acceptance tests for pharmacy (POS) audit monitoring. Every event travels through the real
-// signed API (authentication → validation → idempotency → normalization → sealing) using
+// ingestion pipeline (validation → idempotency → normalization → sealing) using
 // isolated TEST source systems in the dedicated medisentinel_test database.
 import crypto from 'crypto';
 import { Op } from 'sequelize';
 import app from '../../index.js';
-import { AuditLog, QaFinding, QaResult, IntegrationLog, IdentityMapping, sequelize } from '../../models/index.js';
+import { AuditLog, IdentityMapping, sequelize } from '../../models/index.js';
 import { applyPosRegistryTemplate } from '../../utils/seedReferenceData.js';
-import { executeVerification } from '../../services/qaVerificationService.js';
+import { POS_EVENT_CODES } from '../../utils/posEventCatalog.js';
 import { posDashboard, getTransactionTimeline, listVoidInvestigations, searchCrossSystem } from '../../services/posAuditService.js';
 import { verifyChain } from '../../services/auditIntegrityService.js';
-import { freshDatabase, closeAll, createUser, createSourceWithCredential, signedPost, loginAgent, csrfFor } from '../helpers/testApp.js';
+import { freshDatabase, closeAll, createUser, createSource, submitEvent, loginAgent, csrfFor } from '../helpers/testApp.js';
 
-const EVENTS = '/api/v1/audit-events';
-const BATCH = '/api/v1/audit-events/batch';
 let pos;
 let inventory;
 let admin;
@@ -33,7 +31,7 @@ const event = (fields) => ({
   branch: { id: 'BR-MAIN', name: 'Main Branch' },
   ...fields
 });
-const send = (fields, source = pos) => signedPost(app, EVENTS, fields.sourceSystem ? fields : event(fields), source);
+const send = (fields, source = pos) => submitEvent(fields.sourceSystem ? fields : event(fields), source);
 const sale = (id, action, fields = {}) => send({ action, entity: { type: 'Transaction', id }, correlationId: `CORR-${id}`, description: `${action} ${id}`, ...fields });
 const stored = (eventId) => AuditLog.findOne({ where: { eventId }, raw: true });
 const post = async (agent, url, body, from) => {
@@ -43,8 +41,8 @@ const post = async (agent, url, body, from) => {
 
 beforeAll(async () => {
   await freshDatabase();
-  pos = await createSourceWithCredential('TEST_PHARMACORE', 'Test PharmaCore POS');
-  inventory = await createSourceWithCredential('TEST_INVENTORY', 'Test Inventory');
+  pos = await createSource('TEST_PHARMACORE', 'Test PharmaCore POS');
+  inventory = await createSource('TEST_INVENTORY', 'Test Inventory');
   await applyPosRegistryTemplate(pos.source.id);
   await createUser('AUDITOR', 'auditor1');
   await createUser('VIEWER', 'viewer1');
@@ -161,7 +159,6 @@ describe('5–7. Transactions, voids and timeline reconstruction', () => {
     expect(secret.body.error.details[0].code).toBe('SECRET_NOT_ALLOWED');
     const [[leak]] = await sequelize.query("SELECT COUNT(*) AS n FROM audit_logs WHERE CAST(metadata AS CHAR) LIKE '%owner-secret%'");
     expect(Number(leak.n)).toBe(0);
-    expect((await IntegrationLog.findOne({ order: [['id', 'DESC']], raw: true })).outcome).toBe('REJECTED_VALIDATION');
 
     expect((await sale('SALE-00030', 'TRANSACTION_VOID_REQUESTED', { occurredAt: ago(116), reason: 'Wrong item scanned', authorization: { requestedBy: cashier, outcome: 'PENDING' } })).status).toBe(201);
     expect((await sale('SALE-00030', 'TRANSACTION_VOID_APPROVED', { occurredAt: ago(115), actor: owner, authorization: { requestedBy: cashier, authorizedBy: owner, outcome: 'APPROVED', method: 'OWNER_PASSWORD', reference: 'AUTH-77812' } })).status).toBe(201);
@@ -231,7 +228,7 @@ describe('8. Reports', () => {
 });
 
 describe('9. Duplicate submissions', () => {
-  test('re-sent events are idempotent (single and batch)', async () => {
+  test('re-sent events are idempotent', async () => {
     const payload = event({ action: 'PRICE_CHECK_PERFORMED', sourceModule: 'Price Check', entity: { type: 'Product', id: 'PRD-0101' }, references: { productCode: 'PARA-500' }, description: 'Price check', lookup: { resultStatus: 'FOUND' } });
     const first = await send(payload);
     expect(first.status).toBe(201);
@@ -239,16 +236,14 @@ describe('9. Duplicate submissions', () => {
     const again = await send(payload);
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ status: 'duplicate', auditId: first.body.auditId });
-    const batch = await signedPost(app, BATCH, { events: [payload, event({ action: 'PRICE_CHECK_PERFORMED', sourceModule: 'Price Check', description: 'Price check', lookup: { resultStatus: 'NOT_FOUND' } })] }, pos);
-    expect(batch.body.summary).toEqual({ duplicate: 1, accepted: 1 });
-    expect(await AuditLog.count({ where: { sourceSystemId: pos.source.id } })).toBe(before + 1);
+    expect(await AuditLog.count({ where: { sourceSystemId: pos.source.id } })).toBe(before);
     const conflict = await send({ ...payload, description: 'changed' });
     expect(conflict.status).toBe(409);
   });
 });
 
-describe('10. Quality assurance of POS events', () => {
-  test('QA identifies invalid or incomplete POS audit events', async () => {
+describe('10. Incomplete POS audit trails are highlighted', () => {
+  test('the transaction timeline flags missing completion and void outcome events', async () => {
     // Completed through a generic update with no CHECKOUT_COMPLETED event (registered as expected).
     await sale('SALE-00040', 'TRANSACTION_CREATED', { occurredAt: ago(100), changes: { before: null, after: { transactionStatus: 'Pending' } } });
     await sale('SALE-00040', 'TRANSACTION_UPDATED', { occurredAt: ago(99), changes: { before: { transactionStatus: 'Pending' }, after: { transactionStatus: 'Completed' } } });
@@ -256,28 +251,11 @@ describe('10. Quality assurance of POS events', () => {
     await sale('SALE-00041', 'TRANSACTION_CREATED', { occurredAt: ago(98), changes: { before: null, after: { transactionStatus: 'Pending' } } });
     await sale('SALE-00041', 'TRANSACTION_VOID_APPROVED', { occurredAt: ago(97), actor: owner, authorization: { outcome: 'APPROVED' } });
 
-    const run = await executeVerification({ trigger: 'MANUAL' });
-    expect(run.status).toBe('COMPLETED');
-    const results = await QaResult.findAll({ where: { runId: run.id }, raw: true });
-    const categories = new Set(results.map((r) => r.category));
-    ['POS_EVENT_VALIDATION', 'TRANSACTION_CONSISTENCY', 'CONFIGURATION_AUDIT', 'CROSS_SYSTEM_CONSISTENCY'].forEach((c) => expect(categories.has(c)).toBe(true));
-
-    const findings = await QaFinding.findAll({ raw: true });
-    const has = (checkCode, text) => findings.some((f) => f.checkCode === checkCode && (!text || f.description.includes(text) || f.title.includes(text)));
-    expect(has('PV_REASON')).toBe(true); // SALE-00031 voided without a reason
-    expect(has('PV_AUTHORIZATION', 'TRANSACTION_VOID_APPROVED')).toBe(true); // SALE-00041
-    expect(has('TC_VOID_EVENTS', 'SALE-00031')).toBe(true); // void without authorization
-    expect(has('TC_VOID_FINAL', 'SALE-00041')).toBe(true); // approved but never voided
-    expect(has('TC_COMPLETION', 'SALE-00040')).toBe(true);
-    expect(has('CA_CONTINUITY', 'printReceipt')).toBe(true);
-    expect(findings.some((f) => f.description.includes('SALE-00025') && f.category === 'TRANSACTION_CONSISTENCY')).toBe(false);
-    expect(findings.some((f) => f.description.includes('SALE-00030') && f.category === 'TRANSACTION_CONSISTENCY')).toBe(false);
-    const idempotency = results.find((r) => r.checkCode === 'CS_IDEMPOTENCY');
-    expect(idempotency.status).toBe('WARNING'); // the deliberate 409 conflict above
-    expect(results.find((r) => r.checkCode === 'CS_SOURCE_IDENTITY').status).toBe('PASS');
-
-    const qaPage = await admin.get('/qa');
-    expect(qaPage.text).toContain('Transaction Audit Consistency');
+    const issuesOf = async (ref) => (await getTransactionTimeline(ref)).analyses[0].issues.map((i) => i.code);
+    expect(await issuesOf('SALE-00040')).toContain('TC_COMPLETION_MISSING');
+    expect(await issuesOf('SALE-00041')).toContain('TC_APPROVED_NOT_FINALIZED');
+    expect(await issuesOf('SALE-00031')).toContain('TC_VOID_AUTHORIZATION_MISSING');
+    expect(await issuesOf('SALE-00030')).toEqual([]);
   });
 
   test('pharmacy dashboard figures come from stored audit records', async () => {
@@ -287,7 +265,7 @@ describe('10. Quality assurance of POS events', () => {
     expect(data.cards.configurationChanges).toBe(4);
     expect(data.cards.customerActivities).toBe(3);
     expect(data.cards.totalPosEvents).toBe(await AuditLog.count({ where: { sourceSystemId: pos.source.id } }));
-    expect(data.cards.pendingFindings).toBeGreaterThan(0);
+    expect(data.cards.highSeverityEvents).toBe(await AuditLog.count({ where: { sourceSystemCode: { [Op.ne]: 'MEDISENTINEL' }, actionType: { [Op.in]: POS_EVENT_CODES }, severity: { [Op.in]: ['HIGH', 'CRITICAL'] } } }));
     expect(data.charts.posBranch.labels).toEqual(expect.arrayContaining(['BR-MAIN', 'BR-CAL']));
     const byBranch = await posDashboard({ branchId: 'BR-CAL' });
     expect(byBranch.cards.totalPosEvents).toBe(2);
@@ -308,7 +286,7 @@ describe('11. Original audit records are protected', () => {
     await expect(sequelize.query(`UPDATE audit_logs SET description = 'x' WHERE id = ${Number(id)}`)).rejects.toThrow(/append-only/);
     await expect(sequelize.query(`DELETE FROM audit_logs WHERE id = ${Number(id)}`)).rejects.toThrow(/append-only/);
     const chain = await verifyChain();
-    expect(chain.checked).toBeGreaterThan(30);
+    expect(chain.checked).toBeGreaterThanOrEqual(30);
     expect(chain.failures).toEqual([]);
   });
 
@@ -330,7 +308,7 @@ describe('Pages', () => {
       '/audit/voids?flagged=true', '/audit/voids?indicator=MISSING_REASON', '/audit/configuration?field=printReceipt',
       '/audit/cross-system', '/audit/cross-system?activity=VOID&hideRoutine=true', '/audit/cross-system?transactionRef=SALE-00025',
       '/audit/identities', '/audit?branchId=BR-MAIN&hideRoutine=true', `/audit/${detailId}`,
-      '/dashboard', '/dashboard/pharmacy?branchId=BR-MAIN&from=2026-01-01', `/integrations/${pos.source.id}`, '/qa/coverage', '/settings?tab=system'
+      '/dashboard', '/dashboard/pharmacy?branchId=BR-MAIN&from=2026-01-01', '/settings?tab=system'
     ];
     for (const url of pages) {
       const res = await admin.get(url);
@@ -340,18 +318,10 @@ describe('Pages', () => {
     expect(detail.text).toContain('AUTH-77812');
     expect(detail.text).toContain('Transaction timeline');
   });
-
-  test('the POS event template can be applied to a source system', async () => {
-    const res = await post(admin, `/integrations/${inventory.source.id}/registry/pos-template`, {}, `/integrations/${inventory.source.id}`);
-    expect(res.status).toBe(302);
-    const [[row]] = await sequelize.query('SELECT COUNT(*) AS n FROM audit_event_registry WHERE sourceSystemId = ?', { replacements: [inventory.source.id] });
-    expect(Number(row.n)).toBeGreaterThan(30);
-    expect(await AuditLog.count({ where: { actionType: 'EVENT_REGISTRY_CHANGED', entityId: 'TEST_INVENTORY:POS_TEMPLATE' } })).toBe(1);
-  });
 });
 
 describe('12. Source systems and cross-system identity', () => {
-  test('events are attributed only to the authenticated, registered source', async () => {
+  test('events are attributed only to the registered source that sent them', async () => {
     const spoof = await send(event({ sourceSystem: 'TEST_INVENTORY', action: 'PRICE_CHECK_PERFORMED', sourceModule: 'Price Check', description: 'spoof', lookup: { resultStatus: 'FOUND' } }), pos);
     expect(spoof.status).toBe(422);
     expect(spoof.body.error.details[0].code).toBe('SOURCE_MISMATCH');

@@ -1,15 +1,15 @@
 import app from '../../index.js';
-import { AuditLog, Alert, QaFinding, QaResult, Notification, InvestigationCase, sequelize } from '../../models/index.js';
+import { AuditLog, Alert, Notification, sequelize } from '../../models/index.js';
 import { dashboardSummary, dashboardCharts } from '../../services/dashboardService.js';
 import { searchAuditLogs } from '../../services/auditService.js';
+import { connectedSystemsActivity } from '../../services/userActivityService.js';
 import { verifyChain } from '../../services/auditIntegrityService.js';
-import { REPORTS } from '../../services/reportService.js';
-import { freshDatabase, closeAll, createUser, createSourceWithCredential, makeEvent, signedPost, loginAgent, csrfFor } from '../helpers/testApp.js';
+import { REPORTS, generateReport } from '../../services/reportService.js';
+import { freshDatabase, closeAll, createUser, createSource, makeEvent, submitEvent, loginAgent, csrfFor } from '../helpers/testApp.js';
 
 let pos;
 let admin;
 const ids = {};
-const EVENTS = '/api/v1/audit-events';
 const internal = (action) => AuditLog.findAll({ where: { sourceSystemCode: 'MEDISENTINEL', actionType: action }, order: [['id', 'ASC']], raw: true });
 const post = async (agent, url, body, from) => {
   const csrf = await csrfFor(agent, from || url);
@@ -19,16 +19,15 @@ const post = async (agent, url, body, from) => {
 beforeAll(async () => {
   await freshDatabase();
   await createUser('INVESTIGATOR', 'inv1');
-  pos = await createSourceWithCredential('WF_POS', 'Workflow POS');
-  const update = await signedPost(app, EVENTS, makeEvent('WF_POS', {
+  pos = await createSource('WF_POS', 'Workflow POS');
+  const update = await submitEvent(makeEvent('WF_POS', {
     action: 'TRANSACTION_UPDATED', sourceModule: 'Sales Management', entity: { type: 'SalesTransaction', id: 'SALE-00025' },
     changes: { before: { transactionStatus: 'Pending', paymentStatus: 'Unpaid' }, after: { transactionStatus: 'Completed', paymentStatus: 'Paid' } }
   }), pos);
   ids.update = update.body.auditId;
   for (let i = 0; i < 5; i += 1) {
-    await signedPost(app, EVENTS, makeEvent('WF_POS', { action: 'LOGIN_FAILED', outcome: 'FAILURE', sourceModule: 'Authentication', entity: undefined, changes: undefined, actor: { userId: 'USR-009', username: 'mallory', role: 'Cashier' }, description: 'Bad password' }), pos);
+    await submitEvent(makeEvent('WF_POS', { action: 'LOGIN_FAILED', outcome: 'FAILURE', sourceModule: 'Authentication', entity: undefined, changes: undefined, actor: { userId: 'USR-009', username: 'mallory', role: 'Cashier' }, description: 'Bad password' }), pos);
   }
-  await signedPost(app, '/api/v1/heartbeat', { pendingEvents: 0 }, pos);
   admin = await loginAgent(app, 'admin', 'AdminPass123');
 });
 afterAll(closeAll);
@@ -40,17 +39,16 @@ describe('Dashboard & audit trail', () => {
     expect(s.todayEvents).toBeGreaterThanOrEqual(6);
     expect(s.failedToday).toBeGreaterThanOrEqual(5);
     expect(s.activeUsers).toBe(2);
-    expect(s.connectedSystems).toBe(1);
-    expect(s.registeredSystems).toBe(3); // WF_POS + the two seeded, never-connected integrations
-    expect(s.neverConnected).toBe(2);
-    expect(s.qa.overallResult).toBe('NOT_TESTED');
+    expect(s.reportingSystems).toBe(1);
+    expect(s.registeredSystems).toBe(1);
+    expect(s.lastEvent.sourceSystemName).toBe(pos.source.name);
     const charts = await dashboardCharts();
     expect(charts.daily.values.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(6);
     expect(charts.outcomes.values[1]).toBeGreaterThanOrEqual(5);
     const page = await admin.get('/dashboard');
     expect(page.status).toBe(200);
-    expect(page.text).toContain('Connected systems');
-    expect(page.text).toMatch(/1<span[^>]*> \/ 3<\/span>/);
+    expect(page.text).toContain('Systems active (24h)');
+    expect(page.text).toMatch(/1<span[^>]*> \/ 1<\/span>/);
   });
 
   test('search and filters', async () => {
@@ -109,35 +107,33 @@ describe('Suspicious activity & alert management', () => {
   });
 });
 
-describe('Investigation management', () => {
-  test('cases reference audit records without modifying them and every change is audited', async () => {
-    const original = await AuditLog.findByPk(ids.update, { raw: true });
-    const [inv] = await sequelize.query("SELECT id FROM users WHERE username = 'inv1'", { type: sequelize.QueryTypes.SELECT });
-    const created = await post(admin, '/investigations', { title: 'Review SALE-00025', description: 'Payment changed after hours', severity: 'HIGH', auditLogIds: ids.update, assignedToUserId: inv.id }, '/investigations/new');
-    expect(created.status).toBe(302);
-    const record = await InvestigationCase.findOne({ where: { title: 'Review SALE-00025' } });
-    expect(record.caseNumber).toMatch(/^CASE-\d{4}-0001$/);
+describe('User activity of connected systems', () => {
+  test('users are listed per connected system with their activity', async () => {
+    const systems = await connectedSystemsActivity();
+    const card = systems.find((s) => s.id === pos.source.id);
+    expect(card).toMatchObject({ feed: 'REPORTING' });
+    expect(card.users24h).toBeGreaterThan(0);
+    expect(card.events24h).toBeGreaterThan(0);
 
-    await post(admin, `/investigations/${record.id}/status`, { status: 'UNDER_INVESTIGATION' }, `/investigations/${record.id}`);
-    await post(admin, `/investigations/${record.id}/notes`, { content: 'Interviewed cashier', noteType: 'NOTE' }, `/investigations/${record.id}`);
-    await post(admin, `/investigations/${record.id}/findings`, { findings: 'Legitimate correction', resolutionNotes: 'No action required' }, `/investigations/${record.id}`);
-    const invalid = await post(admin, `/investigations/${record.id}/status`, { status: 'CLOSED' }, `/investigations/${record.id}`);
-    expect(invalid.status).toBe(302);
-    expect((await InvestigationCase.findByPk(record.id)).status).toBe('UNDER_INVESTIGATION');
-    await post(admin, `/investigations/${record.id}/status`, { status: 'RESOLVED', note: 'Closed out' }, `/investigations/${record.id}`);
+    const page = await admin.get('/user-activity');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain(pos.source.name);
+    const filtered = await admin.get(`/user-activity?sourceSystemId=${pos.source.id}`);
+    expect(filtered.text).toContain(`Users of ${pos.source.name}`);
+  });
 
-    const reloaded = await InvestigationCase.findByPk(record.id);
-    expect(reloaded.status).toBe('RESOLVED');
-    expect(reloaded.findings).toBe('Legitimate correction');
-    expect((await internal('CASE_CREATED')).length).toBe(1);
-    expect((await internal('CASE_ASSIGNED')).length).toBe(1);
-    expect((await internal('CASE_STATUS_CHANGED')).length).toBe(2);
-    expect((await internal('CASE_UPDATED')).length).toBe(2);
-    expect(await AuditLog.findByPk(ids.update, { raw: true })).toEqual(original);
+  test('a user profile shows identity, trail and sign-ins as reported by the system', async () => {
+    const [actor] = await sequelize.query('SELECT COALESCE(actorUserId, actorUsername) AS k FROM audit_logs WHERE sourceSystemId = ? LIMIT 1', { replacements: [pos.source.id], type: sequelize.QueryTypes.SELECT });
+    const res = await admin.get(`/user-activity/profile?sourceSystemId=${pos.source.id}&user=${encodeURIComponent(actor.k)}`);
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('Activity trail');
+    expect(res.text).toContain('Identity');
+  });
 
-    const investigator = await loginAgent(app, 'inv1', 'Password123');
-    expect((await investigator.get(`/investigations/${record.id}`)).status).toBe(200);
-    expect(await Notification.count({ where: { userId: inv.id, relatedCaseId: record.id } })).toBe(1);
+  test('Investigations no longer exist', async () => {
+    for (const url of ['/investigations', '/investigations/new']) {
+      expect((await admin.get(url)).status).toBe(404);
+    }
   });
 });
 
@@ -159,22 +155,18 @@ describe('Reports', () => {
   });
 });
 
-describe('Quality assurance verification', () => {
-  test('a clean run passes integrity and reports coverage gaps honestly', async () => {
-    const res = await post(admin, '/qa/run', {}, '/qa');
-    expect(res.status).toBe(302);
-    const [run] = await sequelize.query('SELECT * FROM qa_verification_runs ORDER BY id DESC LIMIT 1', { type: sequelize.QueryTypes.SELECT });
-    expect(run.status).toBe('COMPLETED');
-    const results = await QaResult.findAll({ where: { runId: run.id }, raw: true });
-    const status = (code) => results.filter((r) => r.checkCode === code).map((r) => r.status);
-    expect(status('AI_SIGNATURE')).toEqual(['PASS']);
-    expect(status('AI_CHAIN')).toEqual(['PASS']);
-    expect(status('AI_APPEND_ONLY')).toEqual(['PASS']);
-    // Seeded integrations never connected → NOT_TESTED, not "lost"
-    expect(status('EC_COVERAGE')).toContain('NOT_TESTED');
-    expect(await QaFinding.count({ where: { category: 'AUDIT_INTEGRITY' } })).toBe(0);
-    expect((await internal('QA_VERIFICATION_RUN')).length).toBe(1);
-    expect((await admin.get(`/qa/runs/${run.id}`)).status).toBe(200);
+describe('Audit integrity verification', () => {
+  const integrityReport = async () => {
+    const report = await generateReport('INTEGRITY_VERIFICATION');
+    return Object.fromEntries(report.rows.map((r) => [r.check, r]));
+  };
+
+  test('an untouched trail passes every check', async () => {
+    const rows = await integrityReport();
+    expect(rows['Integrity signature validity'].result).toBe('PASS');
+    expect(rows['Hash-chain continuity'].result).toBe('PASS');
+    expect(rows['Append-only database protection'].result).toBe('PASS');
+    expect(rows['Duplicate event identifiers'].result).toBe('PASS');
   });
 
   test('detects modified, deleted and corrupted records even when the database protection is bypassed', async () => {
@@ -188,14 +180,14 @@ describe('Quality assurance verification', () => {
     expect(chain.issueCounts.SIGNATURE_MISMATCH).toBe(1);
     expect(chain.issueCounts.CHAIN_BROKEN).toBe(1);
 
-    await post(admin, '/qa/run', {}, '/qa');
-    const [run] = await sequelize.query('SELECT * FROM qa_verification_runs ORDER BY id DESC LIMIT 1', { type: sequelize.QueryTypes.SELECT });
-    expect(run.overallResult).toBe('FAIL');
-    const findings = await QaFinding.findAll({ where: { category: 'AUDIT_INTEGRITY' }, raw: true });
-    const codes = findings.map((f) => f.checkCode);
-    expect(codes).toEqual(expect.arrayContaining(['AI_SIGNATURE', 'AI_CHAIN', 'AI_APPEND_ONLY']));
-    expect(findings.find((f) => f.checkCode === 'AI_SIGNATURE')).toMatchObject({ severity: 'CRITICAL', relatedAuditLogId: victim.id, status: 'OPEN' });
-    expect(await Notification.count({ where: { type: 'INTEGRITY_FAILURE' } })).toBeGreaterThan(0);
+    const rows = await integrityReport();
+    expect(rows['Integrity signature validity']).toMatchObject({ result: 'FAIL', failed: 1 });
+    expect(rows['Integrity signature validity'].detail).toContain(`#${victim.id}`);
+    expect(rows['Hash-chain continuity']).toMatchObject({ result: 'FAIL', failed: 1 });
+    expect(rows['Append-only database protection']).toMatchObject({ result: 'FAIL', failed: 2 });
+    const page = await admin.get('/reports/INTEGRITY_VERIFICATION');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('Hash-chain continuity');
 
     const detail = await admin.get(`/audit/${victim.id}`);
     expect(detail.text).toContain('SIGNATURE_MISMATCH');
@@ -205,24 +197,15 @@ describe('Quality assurance verification', () => {
     await sequelize.query("CREATE TRIGGER trg_audit_logs_no_delete BEFORE DELETE ON audit_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_logs is append-only: DELETE is not permitted'");
   });
 
-  test('resolved findings are verified by the next run when no longer detected', async () => {
-    const appendOnly = await QaFinding.findOne({ where: { checkCode: 'AI_APPEND_ONLY' } });
-    const res = await post(admin, `/qa/findings/${appendOnly.id}`, { status: 'RESOLVED', notes: 'Triggers reinstalled' }, `/qa/findings/${appendOnly.id}`);
-    expect(res.status).toBe(302);
-    expect((await QaFinding.findByPk(appendOnly.id)).status).toBe('RESOLVED');
-    await post(admin, '/qa/run', {}, '/qa');
-    expect((await QaFinding.findByPk(appendOnly.id)).status).toBe('VERIFIED');
-    // A still-tampered record is NOT verified: resolving it and re-running reopens it.
-    const signature = await QaFinding.findOne({ where: { checkCode: 'AI_SIGNATURE' } });
-    await post(admin, `/qa/findings/${signature.id}`, { status: 'RESOLVED', notes: 'Claimed fixed' }, `/qa/findings/${signature.id}`);
-    await post(admin, '/qa/run', {}, '/qa');
-    expect((await QaFinding.findByPk(signature.id)).status).toBe('OPEN');
-    expect((await internal('QA_FINDING_UPDATED')).length).toBe(2);
+  test('restored protection passes again, but tampered records stay flagged', async () => {
+    const rows = await integrityReport();
+    expect(rows['Append-only database protection'].result).toBe('PASS');
+    expect(rows['Integrity signature validity'].result).toBe('FAIL');
   });
 
-  test('QA pages render', async () => {
-    for (const url of ['/qa', '/qa/runs', '/qa/coverage', '/qa/findings', '/qa/findings?status=VERIFIED']) {
-      expect((await admin.get(url)).status).toBe(200);
+  test('Quality Assurance pages no longer exist', async () => {
+    for (const url of ['/qa', '/qa/runs', '/qa/findings']) {
+      expect((await admin.get(url)).status).toBe(404);
     }
   });
 });

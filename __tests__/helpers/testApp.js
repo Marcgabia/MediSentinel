@@ -3,12 +3,10 @@ import bcrypt from 'bcrypt';
 import request from 'supertest';
 import { resetTestDatabase, runMigrations } from '../../utils/migrator.js';
 import { seedReferenceData } from '../../utils/seedReferenceData.js';
-import { sequelize, User, Role } from '../../models/index.js';
-import { registerSource, issueCredential } from '../../services/integrationService.js';
-import { signRequest } from '../../utils/secretBox.js';
+import { sequelize, User, Role, SourceSystem } from '../../models/index.js';
 import { resetInternalSourceCache } from '../../services/auditService.js';
 import { invalidateSettingsCache } from '../../services/settingsService.js';
-import { invalidateEventTypeCache } from '../../services/auditIngestionService.js';
+import { invalidateEventTypeCache, ingestEvent } from '../../services/auditIngestionService.js';
 import { invalidateRuleCache } from '../../services/alertService.js';
 import { getSessionStore } from '../../middleware/session.js';
 
@@ -35,10 +33,9 @@ export const createUser = async (roleCode, username, password = 'Password123') =
   return User.create({ fullName: `${username} Test`, username, email: `${username}@test.local`, passwordHash: await bcrypt.hash(password, 4), roleId: role.id, isActive: true });
 };
 
-export const createSourceWithCredential = async (code = 'TEST_POS', name = 'Test POS') => {
-  const source = await sequelize.transaction((t) => registerSource({ systemCode: code, name, environment: 'TEST' }, null, t));
-  const { credential, secret } = await sequelize.transaction((t) => issueCredential(source.id, 'jest', null, t));
-  return { source, credential, secret, keyId: credential.keyId };
+export const createSource = async (code = 'TEST_POS', name = 'Test POS') => {
+  const source = await SourceSystem.create({ systemCode: code, name, environment: 'TEST', status: 'ACTIVE', registeredAt: new Date() });
+  return { source: source.get({ plain: true }) };
 };
 
 export const makeEvent = (sourceSystem, overrides = {}) => ({
@@ -57,17 +54,19 @@ export const makeEvent = (sourceSystem, overrides = {}) => ({
   ...overrides
 });
 
-/** Signed API call via supertest. */
-export const signedPost = (app, path, payload, { keyId, secret, timestamp, attempt, rawBody } = {}) => {
-  const body = rawBody !== undefined ? rawBody : JSON.stringify(payload);
-  const ts = String(timestamp ?? Math.floor(Date.now() / 1000));
-  const req = request(app).post(path)
-    .set('Content-Type', 'application/json')
-    .set('X-MediSentinel-Key', keyId)
-    .set('X-MediSentinel-Timestamp', ts)
-    .set('X-MediSentinel-Signature', signRequest({ secret, timestamp: ts, method: 'POST', path, body }));
-  if (attempt) req.set('X-MediSentinel-Delivery-Attempt', String(attempt));
-  return req.send(body);
+/**
+ * Record an event from a source system through the ingestion pipeline
+ * (validation → idempotency → normalization → sealing → alert rules).
+ * Returns { status, body } with the HTTP-style status and a receipt.
+ */
+export const submitEvent = async (payload, { source }) => {
+  const result = await ingestEvent({ payload, sourceSystem: source, channel: 'API' });
+  const eventId = payload?.eventId ?? null;
+  let body;
+  if (result.status === 'accepted' || result.status === 'duplicate') body = { status: result.status, eventId, auditId: result.auditLog.id };
+  else if (result.status === 'conflict') body = { status: 'conflict', eventId, error: { code: 'EVENT_ID_CONFLICT', details: result.errors } };
+  else body = { status: 'rejected', eventId, error: { code: 'VALIDATION_FAILED', details: result.errors } };
+  return { status: result.httpStatus, body };
 };
 
 /** Log in through the real form (CSRF included) and return a supertest agent. */
